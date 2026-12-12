@@ -28,4 +28,4 @@ Requires Rust and, on Windows, the Visual Studio C++ Build Tools.
 cargo build --release
 ```
 
-The app is at `target\release\notepad.exe`.
+The app is at `target\release\rustpad.exe`.

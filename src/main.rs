@@ -7,7 +7,7 @@ use std::path::PathBuf;
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Untitled.md - Notepad")
+            .with_title("Untitled.md - rustpad")
             .with_transparent(true)
             .with_inner_size([900.0, 600.0])
             .with_min_inner_size([300.0, 200.0]),
@@ -18,7 +18,7 @@ fn main() -> eframe::Result {
     let start_file = std::env::args().nth(1).map(PathBuf::from);
 
     eframe::run_native(
-        "Notepad",
+        "rustpad",
         options,
         Box::new(move |cc| {
             // Always dark, regardless of the Windows light/dark setting.
@@ -91,7 +91,7 @@ impl Notepad {
 
     fn title(&self) -> String {
         format!(
-            "{}{} - Notepad",
+            "{}{} - rustpad",
             if self.dirty { "*" } else { "" },
             self.file_name()
         )
@@ -215,7 +215,7 @@ impl Notepad {
 
     fn unsaved_dialog(&mut self, ctx: &egui::Context) {
         let Some(action) = self.pending else { return };
-        egui::Window::new("Notepad")
+        egui::Window::new("rustpad")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -263,8 +263,9 @@ impl eframe::App for Notepad {
         [0.0, 0.0, 0.0, 0.0]
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let base = ctx.style().visuals.panel_fill;
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
+        let base = ctx.global_style().visuals.panel_fill;
         let bg = egui::Color32::from_rgba_unmultiplied(
             base.r(),
             base.g(),
@@ -281,7 +282,7 @@ impl eframe::App for Notepad {
         }
 
         // Open a file dropped onto the window.
-        if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) {
+        if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())) {
             if self.dirty {
                 self.error = Some("Save or discard your changes before opening another file.".into());
             } else {
@@ -293,28 +294,28 @@ impl eframe::App for Notepad {
             self.handle_shortcuts(ctx);
         }
 
-        egui::TopBottomPanel::top("menu").frame(bar_frame).show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
+        egui::Panel::top("menu").frame(bar_frame).show(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
                     if ui.button("New            Ctrl+N").clicked() {
-                        ui.close_menu();
+                        ui.close();
                         self.request(Pending::New, ctx);
                     }
                     if ui.button("Open...        Ctrl+O").clicked() {
-                        ui.close_menu();
+                        ui.close();
                         self.request(Pending::Open, ctx);
                     }
                     if ui.button("Save           Ctrl+S").clicked() {
-                        ui.close_menu();
+                        ui.close();
                         self.save();
                     }
                     if ui.button("Save As...  Ctrl+Shift+S").clicked() {
-                        ui.close_menu();
+                        ui.close();
                         self.save_as();
                     }
                     ui.separator();
                     if ui.button("Exit").clicked() {
-                        ui.close_menu();
+                        ui.close();
                         self.request(Pending::Exit, ctx);
                     }
                 });
@@ -338,7 +339,7 @@ impl eframe::App for Notepad {
             });
         });
 
-        egui::TopBottomPanel::bottom("status").frame(bar_frame).show(ctx, |ui| {
+        egui::Panel::bottom("status").frame(bar_frame).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(format!("Ln {}, Col {}", self.cursor.0, self.cursor.1));
                 ui.separator();
@@ -350,7 +351,7 @@ impl eframe::App for Notepad {
             });
         });
 
-        egui::CentralPanel::default().frame(text_frame).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(text_frame).show(ui, |ui| {
             let mut scroll = egui::ScrollArea::both().auto_shrink([false, false]);
             if self.word_wrap {
                 scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
@@ -368,11 +369,11 @@ impl eframe::App for Notepad {
                         ui.visuals().text_color(),
                         if wrap { wrap_width } else { f32::INFINITY },
                     );
-                    ui.fonts_mut(|f| f.layout_job(job))
+                    ui.ctx().fonts_mut(|f| f.layout_job(job))
                 };
                 let editor = egui::TextEdit::multiline(&mut self.text)
                     .font(font)
-                    .frame(false)
+                    .frame(egui::Frame::NONE)
                     .lock_focus(true)
                     .desired_rows(1)
                     .desired_width(f32::INFINITY)
@@ -383,7 +384,7 @@ impl eframe::App for Notepad {
                     self.dirty = true;
                 }
                 if let Some(range) = output.cursor_range {
-                    let idx = range.primary.ccursor.index;
+                    let idx: usize = range.primary.index.into();
                     let before: String = self.text.chars().take(idx).collect();
                     let line = before.matches('\n').count() + 1;
                     let col = before.rsplit('\n').next().map_or(0, |s| s.chars().count()) + 1;
