@@ -1,12 +1,15 @@
 // Hide the console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod explorer;
+mod icon;
 mod markdown;
 mod settings;
 
 use eframe::egui;
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
+use explorer::{Explorer, is_markdown};
 use settings::{DEFAULT_FONT_SIZE, Settings};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -33,12 +36,19 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
 
-    // "rustpad.exe notes.md" (or a file dropped on the exe) wins;
-    // otherwise reopen the file from last time.
-    let start_file = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .or_else(|| settings.last_file.clone().filter(|p| p.is_file()));
+    // "rustpad.exe notes.md" / "rustpad.exe C:\notes" (or something dropped
+    // on the exe) wins; otherwise reopen the folder and file from last time.
+    let arg = std::env::args_os().nth(1).map(PathBuf::from);
+    let start_folder = match &arg {
+        Some(p) if p.is_dir() => Some(p.clone()),
+        Some(_) => None,
+        None => settings.last_folder.clone().filter(|p| p.is_dir()),
+    };
+    let start_file = match arg {
+        Some(p) if p.is_dir() => None,
+        Some(p) => Some(p),
+        None => settings.last_file.clone().filter(|p| p.is_file()),
+    };
 
     eframe::run_native(
         "rustpad",
@@ -47,6 +57,9 @@ fn main() -> eframe::Result {
             // Always dark, regardless of the Windows light/dark setting.
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             let mut app = Rustpad::new(settings);
+            if let Some(folder) = start_folder {
+                app.open_folder(folder);
+            }
             if let Some(path) = start_file {
                 app.load(path);
             }
@@ -56,11 +69,29 @@ fn main() -> eframe::Result {
 }
 
 /// What to do once the user has dealt with unsaved changes.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Pending {
     New,
     Open,
+    OpenPath(PathBuf),
     Exit,
+}
+
+/// The small "type a name" dialog for new files/folders and renames.
+#[derive(Clone, Copy, PartialEq)]
+enum PromptKind {
+    NewFile,
+    NewFolder,
+    Rename,
+}
+
+struct NamePrompt {
+    kind: PromptKind,
+    /// The folder to create in, or the item being renamed.
+    target: PathBuf,
+    name: String,
+    error: Option<String>,
+    focus: bool,
 }
 
 #[derive(Default)]
@@ -95,10 +126,25 @@ struct Rustpad {
     words: usize,
     chars: usize,
     title: String,
+    explorer: Explorer,
+    prompt: Option<NamePrompt>,
+    was_focused: bool,
 }
 
-fn is_markdown(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
+/// Rejects names Windows can't use for a file or folder.
+fn check_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name == "." || name == ".." {
+        return Err("Please enter a name.".into());
+    }
+    if let Some(c) = name.chars().find(|c| r#"\/:*?"<>|"#.contains(*c)) {
+        return Err(format!("A name can't contain {c}"));
+    }
+    Ok(())
+}
+
+/// Append ".md" unless the name already ends with it.
+fn with_md(name: &str) -> String {
+    if name.to_lowercase().ends_with(".md") { name.to_owned() } else { format!("{name}.md") }
 }
 
 fn md_dialog() -> rfd::FileDialog {
@@ -132,6 +178,9 @@ impl Rustpad {
             words: 0,
             chars: 0,
             title: String::new(),
+            explorer: Explorer::default(),
+            prompt: None,
+            was_focused: true,
         }
     }
 
@@ -220,12 +269,17 @@ impl Rustpad {
         }
     }
 
-    /// Run an action, first asking about unsaved changes if needed.
+    /// Run an action, first dealing with unsaved changes: with autosave on,
+    /// a named file is simply saved (like VS Code); otherwise the user is asked.
     fn request(&mut self, action: Pending, ctx: &egui::Context) {
-        if self.dirty {
-            self.pending = Some(action);
-        } else {
+        if !self.dirty {
             self.perform(action, ctx);
+        } else if self.s.autosave && self.path.is_some() {
+            if self.save() {
+                self.perform(action, ctx);
+            }
+        } else {
+            self.pending = Some(action);
         }
     }
 
@@ -245,6 +299,7 @@ impl Rustpad {
                     self.load(path);
                 }
             }
+            Pending::OpenPath(path) => self.load(path),
             Pending::Exit => {
                 self.allow_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -388,6 +443,12 @@ impl Rustpad {
         if pressed(ctrl, Key::N) {
             self.request(Pending::New, ctx);
         }
+        if pressed(ctrl_shift, Key::O) {
+            self.pick_folder();
+        }
+        if pressed(ctrl_shift, Key::E) {
+            self.s.show_sidebar = !self.s.show_sidebar;
+        }
         if pressed(ctrl, Key::O) {
             self.request(Pending::Open, ctx);
         }
@@ -444,6 +505,12 @@ impl Rustpad {
                 if item(ui, "Open...", "Ctrl+O") {
                     self.request(Pending::Open, ctx);
                 }
+                if item(ui, "Open Folder...", "Ctrl+Shift+O") {
+                    self.pick_folder();
+                }
+                if self.explorer.root.is_some() && ui.button("Close Folder").clicked() {
+                    self.close_folder();
+                }
                 if item(ui, "Save", "Ctrl+S") {
                     self.save();
                 }
@@ -484,6 +551,7 @@ impl Rustpad {
                 if item(ui, "Focus mode", "F11") {
                     self.toggle_focus_mode(now);
                 }
+                ui.checkbox(&mut self.s.show_sidebar, "Sidebar   (Ctrl+Shift+E)");
                 ui.checkbox(&mut self.s.word_wrap, "Word wrap");
                 ui.separator();
                 if item(ui, "Zoom in", "Ctrl+Plus") {
@@ -635,10 +703,151 @@ impl Rustpad {
         });
     }
 
+    // ---------- folders ----------
+
+    fn open_folder(&mut self, folder: PathBuf) {
+        self.explorer.open(folder.clone());
+        self.s.last_folder = Some(folder);
+        self.s.show_sidebar = true;
+    }
+
+    fn pick_folder(&mut self) {
+        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+            self.open_folder(folder);
+        }
+    }
+
+    fn close_folder(&mut self) {
+        self.explorer.close();
+        self.s.last_folder = None;
+    }
+
+    fn sidebar_action(&mut self, action: explorer::Action, ctx: &egui::Context) {
+        use explorer::Action;
+        let ask = |kind, target: PathBuf, name: String| NamePrompt { kind, target, name, error: None, focus: true };
+        match action {
+            Action::Open(path) => {
+                if self.path.as_deref() != Some(path.as_path()) {
+                    self.request(Pending::OpenPath(path), ctx);
+                }
+            }
+            Action::NewFile(dir) => self.prompt = Some(ask(PromptKind::NewFile, dir, String::new())),
+            Action::NewFolder(dir) => self.prompt = Some(ask(PromptKind::NewFolder, dir, String::new())),
+            Action::Rename(path) => {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.prompt = Some(ask(PromptKind::Rename, path, name));
+            }
+            Action::Reveal(path) => {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("explorer")
+                    .raw_arg(format!("/select,\"{}\"", path.display()))
+                    .spawn();
+            }
+            Action::OpenFolder => self.pick_folder(),
+        }
+    }
+
+    /// Carry out a confirmed name prompt. Errors are shown in the prompt.
+    fn apply_prompt(&mut self, kind: PromptKind, target: &Path, name: &str, ctx: &egui::Context) -> Result<(), String> {
+        let name = name.trim();
+        check_name(name)?;
+        let exists = |p: &Path| if p.exists() { Err(format!("\"{}\" already exists.", p.display())) } else { Ok(()) };
+        match kind {
+            PromptKind::NewFile => {
+                let path = target.join(with_md(name));
+                exists(&path)?;
+                std::fs::write(&path, "").map_err(|e| e.to_string())?;
+                self.explorer.expand(target);
+                self.explorer.refresh();
+                self.request(Pending::OpenPath(path), ctx);
+            }
+            PromptKind::NewFolder => {
+                let path = target.join(name);
+                exists(&path)?;
+                std::fs::create_dir(&path).map_err(|e| e.to_string())?;
+                self.explorer.expand(target);
+                self.explorer.expand(&path);
+                self.explorer.refresh();
+            }
+            PromptKind::Rename => {
+                let new_name = if target.is_dir() { name.to_owned() } else { with_md(name) };
+                let new_path = target.with_file_name(new_name);
+                if new_path == target {
+                    return Ok(());
+                }
+                // Allow changing only the letter case of a name.
+                let case_only = new_path.to_string_lossy().to_lowercase() == target.to_string_lossy().to_lowercase();
+                if !case_only {
+                    exists(&new_path)?;
+                }
+                std::fs::rename(target, &new_path).map_err(|e| e.to_string())?;
+                // Keep the open file pointing at its new location.
+                if let Some(open) = &self.path {
+                    if let Ok(rest) = open.strip_prefix(target) {
+                        let moved = if rest.as_os_str().is_empty() { new_path.clone() } else { new_path.join(rest) };
+                        self.s.last_file = Some(moved.clone());
+                        self.path = Some(moved);
+                    }
+                }
+                self.explorer.refresh();
+            }
+        }
+        Ok(())
+    }
+
+    fn name_prompt(&mut self, ctx: &egui::Context) {
+        let Some(mut p) = self.prompt.take() else { return };
+        let title = match p.kind {
+            PromptKind::NewFile => "New Markdown file",
+            PromptKind::NewFolder => "New folder",
+            PromptKind::Rename => "Rename",
+        };
+        let mut keep = true;
+        let mut submit = false;
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                let place = if p.kind == PromptKind::Rename { p.target.parent() } else { Some(p.target.as_path()) };
+                if let Some(dir) = place {
+                    ui.weak(format!("in {}", dir.display()));
+                }
+                let edit = ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(280.0).hint_text(
+                    if p.kind == PromptKind::NewFolder { "folder name" } else { "name (.md is added for you)" },
+                ));
+                if std::mem::take(&mut p.focus) {
+                    edit.request_focus();
+                }
+                submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if let Some(err) = &p.error {
+                    ui.colored_label(egui::Color32::from_rgb(224, 108, 117), err);
+                }
+                ui.horizontal(|ui| {
+                    submit |= ui.button("OK").clicked();
+                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        keep = false;
+                    }
+                });
+            });
+        if keep && submit {
+            match self.apply_prompt(p.kind, &p.target.clone(), &p.name.clone(), ctx) {
+                Ok(()) => keep = false,
+                Err(e) => {
+                    p.error = Some(e);
+                    p.focus = true;
+                }
+            }
+        }
+        if keep {
+            self.prompt = Some(p);
+        }
+    }
+
     // ---------- dialogs ----------
 
     fn unsaved_dialog(&mut self, ctx: &egui::Context) {
-        let Some(action) = self.pending else { return };
+        let Some(action) = self.pending.clone() else { return };
         egui::Window::new("rustpad")
             .collapsible(false)
             .resizable(false)
@@ -650,7 +859,7 @@ impl Rustpad {
                     if ui.button("Save").clicked() {
                         self.pending = None;
                         if self.save() {
-                            self.perform(action, ctx);
+                            self.perform(action.clone(), ctx);
                         }
                     }
                     if ui.button("Don't Save").clicked() {
@@ -700,19 +909,26 @@ impl eframe::App for Rustpad {
         // Intercept the window's X button when there are unsaved changes.
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.dirty {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending = Some(Pending::Exit);
+            self.request(Pending::Exit, ctx);
         }
 
-        // Open a file dropped onto the window.
+        // Open a file or folder dropped onto the window.
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())) {
-            if self.dirty {
-                self.error = Some("Save or discard your changes before opening another file.".into());
+            if path.is_dir() {
+                self.open_folder(path);
             } else {
-                self.load(path);
+                self.request(Pending::OpenPath(path), ctx);
             }
         }
 
-        if self.pending.is_none() && self.error.is_none() {
+        // Pick up files changed outside rustpad when the window regains focus.
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        if focused && !self.was_focused {
+            self.explorer.refresh();
+        }
+        self.was_focused = focused;
+
+        if self.pending.is_none() && self.error.is_none() && self.prompt.is_none() {
             self.handle_shortcuts(ctx, now);
         }
 
@@ -737,6 +953,18 @@ impl eframe::App for Rustpad {
         if !self.focus_mode {
             egui::Panel::bottom("status").frame(bar_frame).show(ui, |ui| self.status_bar(ui));
         }
+        if self.s.show_sidebar && !self.focus_mode {
+            let side_frame = egui::Frame::new().fill(bg).inner_margin(egui::Margin::symmetric(8, 6));
+            let action = egui::Panel::left("sidebar")
+                .frame(side_frame)
+                .resizable(true)
+                .default_size(220.0)
+                .show(ui, |ui| self.explorer.ui(ui, self.path.as_deref()))
+                .inner;
+            if let Some(action) = action {
+                self.sidebar_action(action, ctx);
+            }
+        }
         egui::CentralPanel::default().frame(text_frame).show(ui, |ui| self.editor(ui, now));
 
         if self.focus_mode && now < self.focus_hint_until {
@@ -750,6 +978,7 @@ impl eframe::App for Rustpad {
             ctx.request_repaint_after(Duration::from_secs_f64(self.focus_hint_until - now));
         }
 
+        self.name_prompt(ctx);
         self.unsaved_dialog(ctx);
         self.error_dialog(ctx);
 
@@ -767,31 +996,86 @@ impl eframe::App for Rustpad {
     }
 }
 
-/// A small generated icon: dark rounded square with "text lines",
-/// the first one blue like a Markdown heading.
+/// The window icon: the same logo that build.rs embeds in the .exe.
 fn app_icon() -> egui::IconData {
-    const N: u32 = 64;
-    let size = N as f32;
-    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
-    for y in 0..N {
-        for x in 0..N {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let radius = 14.0;
-            let cx = fx.clamp(radius, size - radius);
-            let cy = fy.clamp(radius, size - radius);
-            let dist = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
-            let coverage = (radius - dist + 0.5).clamp(0.0, 1.0);
+    const SIZE: u32 = 128;
+    egui::IconData { rgba: icon::rgba(SIZE), width: SIZE, height: SIZE }
+}
 
-            let bar = |top: f32, right: f32| fy >= top && fy < top + 6.0 && (14.0..right).contains(&fx);
-            let color = if bar(16.0, 50.0) {
-                [97, 175, 239]
-            } else if bar(29.0, 44.0) || bar(42.0, 50.0) {
-                [220, 223, 228]
-            } else {
-                [40, 44, 52]
-            };
-            rgba.extend_from_slice(&[color[0], color[1], color[2], (coverage * 255.0) as u8]);
-        }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh, empty folder for one test.
+    fn temp_folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rustpad-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
-    egui::IconData { rgba, width: N, height: N }
+
+    #[test]
+    fn names_are_checked_and_get_md() {
+        assert!(check_name("notes").is_ok());
+        assert!(check_name("").is_err());
+        assert!(check_name("a/b").is_err());
+        assert!(check_name("what?").is_err());
+        assert_eq!(with_md("notes"), "notes.md");
+        assert_eq!(with_md("Notes.MD"), "Notes.MD");
+    }
+
+    #[test]
+    fn new_file_is_created_as_md_and_opened() {
+        let dir = temp_folder("newfile");
+        let ctx = egui::Context::default();
+        let mut app = Rustpad::new(Settings::default());
+        app.open_folder(dir.clone());
+
+        app.apply_prompt(PromptKind::NewFile, &dir, "todo", &ctx).unwrap();
+        let file = dir.join("todo.md");
+        assert!(file.is_file());
+        assert_eq!(app.path.as_deref(), Some(file.as_path()));
+
+        // Creating it again is refused rather than overwriting.
+        assert!(app.apply_prompt(PromptKind::NewFile, &dir, "todo.md", &ctx).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn switching_files_autosaves_the_current_one() {
+        let dir = temp_folder("switch");
+        let ctx = egui::Context::default();
+        let mut app = Rustpad::new(Settings::default());
+        std::fs::write(dir.join("a.md"), "").unwrap();
+        std::fs::write(dir.join("b.md"), "").unwrap();
+
+        app.load(dir.join("a.md"));
+        app.text = "edited".into();
+        app.edited(0.0);
+        app.request(Pending::OpenPath(dir.join("b.md")), &ctx);
+
+        assert_eq!(std::fs::read_to_string(dir.join("a.md")).unwrap(), "edited");
+        assert_eq!(app.path.as_deref(), Some(dir.join("b.md").as_path()));
+        assert!(app.pending.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn renaming_a_folder_keeps_the_open_file() {
+        let dir = temp_folder("rename");
+        let ctx = egui::Context::default();
+        let mut app = Rustpad::new(Settings::default());
+        app.apply_prompt(PromptKind::NewFolder, &dir, "study", &ctx).unwrap();
+        app.apply_prompt(PromptKind::NewFile, &dir.join("study"), "week1", &ctx).unwrap();
+
+        app.apply_prompt(PromptKind::Rename, &dir.join("study"), "exams", &ctx).unwrap();
+        let moved = dir.join("exams").join("week1.md");
+        assert!(moved.is_file());
+        assert_eq!(app.path.as_deref(), Some(moved.as_path()));
+
+        // Renaming a file keeps it a .md file.
+        app.apply_prompt(PromptKind::Rename, &moved, "final", &ctx).unwrap();
+        assert!(dir.join("exams").join("final.md").is_file());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

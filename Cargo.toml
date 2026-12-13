@@ -1,6 +1,6 @@
 [package]
 name = "rustpad"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "A minimal Markdown-only, transparent, dark-themed notepad for Windows"
 repository = "https://github.com/24F1000635/rustpad.md"
@@ -22,3 +22,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[build-dependencies]
+# Compiles the generated logo into rustpad.exe (build time only, not shipped).
+embed-resource = "3.0.12"

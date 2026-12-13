@@ -12,6 +12,8 @@ pub struct Settings {
     pub always_on_top: bool,
     pub autosave: bool,
     pub last_file: Option<PathBuf>,
+    pub last_folder: Option<PathBuf>,
+    pub show_sidebar: bool,
 }
 
 pub const DEFAULT_FONT_SIZE: f32 = 15.0;
@@ -25,6 +27,8 @@ impl Default for Settings {
             always_on_top: false,
             autosave: true,
             last_file: None,
+            last_folder: None,
+            show_sidebar: true,
         }
     }
 }
@@ -50,6 +54,8 @@ impl Settings {
                 "always_on_top" => s.always_on_top = flag,
                 "autosave" => s.autosave = flag,
                 "last_file" if !value.is_empty() => s.last_file = Some(PathBuf::from(value)),
+                "last_folder" if !value.is_empty() => s.last_folder = Some(PathBuf::from(value)),
+                "show_sidebar" => s.show_sidebar = flag,
                 _ => {}
             }
         }
@@ -61,10 +67,17 @@ impl Settings {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let last = self.last_file.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+        let show = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         let text = format!(
-            "opacity = {}\nfont_size = {}\nword_wrap = {}\nalways_on_top = {}\nautosave = {}\nlast_file = {}\n",
-            self.opacity, self.font_size, self.word_wrap, self.always_on_top, self.autosave, last
+            "opacity = {}\nfont_size = {}\nword_wrap = {}\nalways_on_top = {}\nautosave = {}\nlast_file = {}\nlast_folder = {}\nshow_sidebar = {}\n",
+            self.opacity,
+            self.font_size,
+            self.word_wrap,
+            self.always_on_top,
+            self.autosave,
+            show(&self.last_file),
+            show(&self.last_folder),
+            self.show_sidebar,
         );
         let _ = std::fs::write(path, text);
     }

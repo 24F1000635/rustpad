@@ -4,6 +4,7 @@ A lightweight, Markdown-only notepad for Windows: dark, see-through and always r
 
 - **One ~6 MB portable `.exe`.** No installer and no runtimes to install.
 - **Markdown only:** opens and saves `.md` files, with syntax highlighting as you type.
+- **Folders like VS Code:** open a folder, browse its notes in a sidebar, and create files and folders.
 - **Transparent and dark:** set the opacity, pin it on top and take notes over a video, docs or code.
 
 ## Install
@@ -19,22 +20,27 @@ Windows may say **"Windows protected your PC"** because the app isn't code-signe
 
 | Feature | How |
 |---|---|
+| Open a folder in a sidebar | *File → Open Folder* (`Ctrl+Shift+O`), or drop a folder on the window |
+| New file / new folder | **+ File** / **+ Folder** in the sidebar, or right-click a folder |
+| Rename, Reveal in File Explorer | Right-click a file or folder |
+| Show or hide the sidebar | `Ctrl+Shift+E` |
 | Markdown highlighting | Headings, **bold**, *italic*, `code`, code blocks, links, quotes, lists, `- [ ]` checkboxes |
 | Transparent window | *View → Background opacity* |
 | Always on top | `Ctrl+T` |
 | Focus mode (hides the menu and status bar) | `F11` (or `Esc` to exit) |
 | Find / Replace | `Ctrl+F` / `Ctrl+H` |
 | Bold / Italic / Link the selection | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` |
-| Autosave | On by default (*File → Autosave*): saves 2 s after you stop typing, once the file has a name |
+| Autosave | On by default (*File → Autosave*): saves 2 s after you stop typing and when you switch files, once the file has a name |
 | Word, character and **LLM token** counts | Status bar (tokens ≈ characters ÷ 4) |
-| Remembers your settings and last file | Stored in `%APPDATA%\rustpad\settings.ini` |
-| Open by drag and drop | Drop a `.md` file onto the window or the `.exe` |
+| Remembers your settings, last folder and last file | Stored in `%APPDATA%\rustpad\settings.ini` |
+| Open by drag and drop | Drop a `.md` file or a folder onto the window or the `.exe` |
 
 ### All shortcuts
 
 | Action | Keys |
 |---|---|
 | New / Open / Save / Save As | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
+| Open folder / Toggle sidebar | `Ctrl+Shift+O` / `Ctrl+Shift+E` |
 | Find / Replace | `Ctrl+F` / `Ctrl+H` |
 | Bold / Italic / Link | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` |
 | Always on top | `Ctrl+T` |
