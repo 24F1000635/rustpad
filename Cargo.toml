@@ -1,20 +1,27 @@
 [package]
 name = "rustpad"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "A minimal Markdown-only, transparent, dark-themed notepad for Windows"
 repository = "https://github.com/24F1000635/rustpad.md"
 
 [dependencies]
 # Only what a Windows notepad needs: OpenGL renderer (lighter and more
-# compatible than wgpu), built-in fonts, clipboard and screen-reader support.
+# compatible than wgpu), built-in fonts plus the Windows fonts for anything
+# they lack (emoji, CJK, symbols), clipboard and screen-reader support.
 eframe = { version = "0.38.0", default-features = false, features = [
     "glow",
     "default_fonts",
+    "system_fonts",
     "clipboard",
     "accesskit",
 ] }
 rfd = "0.18.0"
+# Rendered Markdown preview (GitHub-style): tables, task lists, alerts, footnotes.
+egui_commonmark = { version = "0.27.0", default-features = false, features = ["pulldown_cmark", "load-images"] }
+# Local images in the preview: PNG, JPEG and GIF only, to keep the exe small.
+egui_extras = { version = "0.38.0", default-features = false, features = ["file", "image"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 
 [profile.release]
 opt-level = 3

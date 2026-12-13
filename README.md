@@ -1,59 +1,56 @@
 # rustpad.md
 
-A lightweight, Markdown-only notepad for Windows: dark, see-through and always ready to sit on top of whatever you're working on. Written in Rust with [egui](https://github.com/emilk/egui).
+my own notepad for windows, made in rust. it only does markdown (.md) files, it's always dark and the window is see-through so i can keep notes on top of a video or docs or whatever i'm working on.
 
-- **One ~6 MB portable `.exe`.** No installer and no runtimes to install.
-- **Markdown only:** opens and saves `.md` files, with syntax highlighting as you type.
-- **Folders like VS Code:** open a folder, browse its notes in a sidebar, and create files and folders.
-- **Transparent and dark:** set the opacity, pin it on top and take notes over a video, docs or code.
+it's one small `.exe` (around 7 MB). no installer, nothing else to install.
 
-## Install
+## install
 
-1. Go to [**Releases**](https://github.com/24F1000635/rustpad.md/releases/latest) and download `rustpad.exe`.
-2. Double-click it.
+1. go to [releases](https://github.com/24F1000635/rustpad.md/releases/latest) and download `rustpad.exe`
+2. double-click it
 
-Windows may say **"Windows protected your PC"** because the app isn't code-signed. Click **More info → Run anyway**.
+windows might say "Windows protected your PC" because the exe isn't signed. click **More info → Run anyway**.
 
-**To open `.md` files with rustpad by default:** right-click a `.md` file → **Open with** → **Choose another app** → **More apps** → **Look for another app on this PC** → pick `rustpad.exe` → tick **Always**.
+if you want .md files to open in rustpad by default: right-click any .md file → Open with → Choose another app → More apps → Look for another app on this PC → pick `rustpad.exe` → tick Always.
 
-## Features
+## what it can do
 
-| Feature | How |
+- **preview like github** - `Ctrl+Shift+V` shows the file rendered (tables, task lists, code blocks, `> [!NOTE]` alerts, footnotes, local images). `Ctrl+\` puts the editor and preview side by side. you can tick `- [ ]` boxes right in the preview, and clicking a link to another .md file opens it in rustpad
+- **folders like vs code** - open a folder (`Ctrl+Shift+O` or just drop it on the window) and your notes show up in a sidebar. **+ File** / **+ Folder** to make new ones, right-click for rename or show in file explorer. `Ctrl+Shift+E` hides the sidebar
+- **markdown highlighting** while you type - headings, bold, italic, code, links, quotes, lists, checkboxes
+- **transparent window** - change it in View → Background opacity
+- **always on top** - `Ctrl+T`
+- **focus mode** - `F11` hides everything except the text, `Esc` to get out
+- **find and replace** - `Ctrl+F` / `Ctrl+H`
+- **bold / italic / link** the selected text - `Ctrl+B` / `Ctrl+I` / `Ctrl+K`
+- **autosave** - on by default. saves 2 seconds after you stop typing and when you switch files (once the file has a name). turn it off in the File menu
+- **word, character and token count** in the status bar. tokens is a rough guess for LLMs (characters ÷ 4)
+- remembers your settings, last folder and last file in `%APPDATA%\rustpad\settings.ini`
+
+images in the preview only work for local png / jpg / gif files. images from the internet don't get downloaded.
+
+## shortcuts
+
+| what | keys |
 |---|---|
-| Open a folder in a sidebar | *File → Open Folder* (`Ctrl+Shift+O`), or drop a folder on the window |
-| New file / new folder | **+ File** / **+ Folder** in the sidebar, or right-click a folder |
-| Rename, Reveal in File Explorer | Right-click a file or folder |
-| Show or hide the sidebar | `Ctrl+Shift+E` |
-| Markdown highlighting | Headings, **bold**, *italic*, `code`, code blocks, links, quotes, lists, `- [ ]` checkboxes |
-| Transparent window | *View → Background opacity* |
-| Always on top | `Ctrl+T` |
-| Focus mode (hides the menu and status bar) | `F11` (or `Esc` to exit) |
-| Find / Replace | `Ctrl+F` / `Ctrl+H` |
-| Bold / Italic / Link the selection | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` |
-| Autosave | On by default (*File → Autosave*): saves 2 s after you stop typing and when you switch files, once the file has a name |
-| Word, character and **LLM token** counts | Status bar (tokens ≈ characters ÷ 4) |
-| Remembers your settings, last folder and last file | Stored in `%APPDATA%\rustpad\settings.ini` |
-| Open by drag and drop | Drop a `.md` file or a folder onto the window or the `.exe` |
+| new / open / save / save as | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
+| open folder / show or hide sidebar | `Ctrl+Shift+O` / `Ctrl+Shift+E` |
+| preview / editor + preview | `Ctrl+Shift+V` / `Ctrl+\` |
+| find / replace | `Ctrl+F` / `Ctrl+H` |
+| bold / italic / link | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` |
+| always on top | `Ctrl+T` |
+| focus mode | `F11` |
+| zoom in / out / reset | `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` |
+| undo / redo | `Ctrl+Z` / `Ctrl+Y` |
 
-### All shortcuts
+## building it yourself
 
-| Action | Keys |
-|---|---|
-| New / Open / Save / Save As | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
-| Open folder / Toggle sidebar | `Ctrl+Shift+O` / `Ctrl+Shift+E` |
-| Find / Replace | `Ctrl+F` / `Ctrl+H` |
-| Bold / Italic / Link | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` |
-| Always on top | `Ctrl+T` |
-| Focus mode | `F11` |
-| Zoom in / out / reset | `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` |
-| Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
-
-## Build from source
-
-Requires [Rust](https://rustup.rs) and, on Windows, the Visual Studio C++ Build Tools.
+you need [rust](https://rustup.rs) and the visual studio c++ build tools.
 
 ```
 cargo build --release
 ```
 
-The app is at `target\release\rustpad.exe`. To publish a new release, push a version tag (for example `git tag v0.3.0 && git push origin v0.3.0`). GitHub Actions then builds the `.exe` and attaches it to a release.
+the exe ends up in `target\release\rustpad.exe`.
+
+to make a new release i push a version tag (like `git tag v0.4.0 && git push origin v0.4.0`) and github actions builds the exe and puts it on the releases page.

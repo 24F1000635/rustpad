@@ -3,6 +3,26 @@
 
 use std::path::PathBuf;
 
+/// What the main area shows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum View {
+    Edit,
+    /// Rendered Markdown, like a README on GitHub.
+    Preview,
+    /// Editor on the left, preview on the right.
+    Split,
+}
+
+impl View {
+    fn as_str(self) -> &'static str {
+        match self {
+            View::Edit => "edit",
+            View::Preview => "preview",
+            View::Split => "split",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Settings {
     /// Background opacity: 0.0 = fully see-through, 1.0 = solid.
@@ -14,6 +34,7 @@ pub struct Settings {
     pub last_file: Option<PathBuf>,
     pub last_folder: Option<PathBuf>,
     pub show_sidebar: bool,
+    pub view: View,
 }
 
 pub const DEFAULT_FONT_SIZE: f32 = 15.0;
@@ -29,6 +50,7 @@ impl Default for Settings {
             last_file: None,
             last_folder: None,
             show_sidebar: true,
+            view: View::Edit,
         }
     }
 }
@@ -56,6 +78,13 @@ impl Settings {
                 "last_file" if !value.is_empty() => s.last_file = Some(PathBuf::from(value)),
                 "last_folder" if !value.is_empty() => s.last_folder = Some(PathBuf::from(value)),
                 "show_sidebar" => s.show_sidebar = flag,
+                "view" => {
+                    s.view = match value {
+                        "preview" => View::Preview,
+                        "split" => View::Split,
+                        _ => View::Edit,
+                    }
+                }
                 _ => {}
             }
         }
@@ -69,7 +98,7 @@ impl Settings {
         }
         let show = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         let text = format!(
-            "opacity = {}\nfont_size = {}\nword_wrap = {}\nalways_on_top = {}\nautosave = {}\nlast_file = {}\nlast_folder = {}\nshow_sidebar = {}\n",
+            "opacity = {}\nfont_size = {}\nword_wrap = {}\nalways_on_top = {}\nautosave = {}\nlast_file = {}\nlast_folder = {}\nshow_sidebar = {}\nview = {}\n",
             self.opacity,
             self.font_size,
             self.word_wrap,
@@ -78,6 +107,7 @@ impl Settings {
             show(&self.last_file),
             show(&self.last_folder),
             self.show_sidebar,
+            self.view.as_str(),
         );
         let _ = std::fs::write(path, text);
     }

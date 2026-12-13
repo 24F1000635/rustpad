@@ -4,13 +4,14 @@
 mod explorer;
 mod icon;
 mod markdown;
+mod preview;
 mod settings;
 
 use eframe::egui;
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use explorer::{Explorer, is_markdown};
-use settings::{DEFAULT_FONT_SIZE, Settings};
+use settings::{DEFAULT_FONT_SIZE, Settings, View};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -56,6 +57,9 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             // Always dark, regardless of the Windows light/dark setting.
             cc.egui_ctx.set_theme(egui::Theme::Dark);
+            // PNG/JPEG/GIF images in the Markdown preview.
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            add_symbol_font(&cc.egui_ctx);
             let mut app = Rustpad::new(settings);
             if let Some(folder) = start_folder {
                 app.open_folder(folder);
@@ -129,6 +133,8 @@ struct Rustpad {
     explorer: Explorer,
     prompt: Option<NamePrompt>,
     was_focused: bool,
+    /// Parsed state for the rendered preview.
+    md_cache: egui_commonmark::CommonMarkCache,
 }
 
 /// Rejects names Windows can't use for a file or folder.
@@ -181,6 +187,7 @@ impl Rustpad {
             explorer: Explorer::default(),
             prompt: None,
             was_focused: true,
+            md_cache: Default::default(),
         }
     }
 
@@ -330,6 +337,7 @@ impl Rustpad {
 
     /// Wrap the selection in Markdown markers, e.g. `**` for bold.
     fn wrap_selection(&mut self, ctx: &egui::Context, before: &str, after: &str, now: f64) {
+        self.leave_preview(ctx);
         let end_of_text = self.text.chars().count();
         let sel = self.selection(ctx).unwrap_or(end_of_text..end_of_text);
         let (a, b) = (char_to_byte(&self.text, sel.start), char_to_byte(&self.text, sel.end));
@@ -343,6 +351,7 @@ impl Rustpad {
     // ---------- find & replace ----------
 
     fn open_find(&mut self, ctx: &egui::Context, replace: bool) {
+        self.leave_preview(ctx);
         // Pre-fill the search box with a short, single-line selection.
         if let Some(sel) = self.selection(ctx).filter(|r| !r.is_empty()) {
             let (a, b) = (char_to_byte(&self.text, sel.start), char_to_byte(&self.text, sel.end));
@@ -416,6 +425,21 @@ impl Rustpad {
         }));
     }
 
+    fn set_view(&mut self, ctx: &egui::Context, view: View) {
+        self.s.view = view;
+        if view != View::Preview {
+            ctx.memory_mut(|m| m.request_focus(editor_id()));
+        }
+    }
+
+    /// Editing commands need the editor on screen; switch back to it from the
+    /// preview-only view.
+    fn leave_preview(&mut self, ctx: &egui::Context) {
+        if self.s.view == View::Preview {
+            self.set_view(ctx, View::Edit);
+        }
+    }
+
     fn toggle_focus_mode(&mut self, now: f64) {
         self.focus_mode = !self.focus_mode;
         self.focus_hint_until = if self.focus_mode { now + 2.5 } else { 0.0 };
@@ -448,6 +472,14 @@ impl Rustpad {
         }
         if pressed(ctrl_shift, Key::E) {
             self.s.show_sidebar = !self.s.show_sidebar;
+        }
+        if pressed(ctrl_shift, Key::V) {
+            let view = if self.s.view == View::Preview { View::Edit } else { View::Preview };
+            self.set_view(ctx, view);
+        }
+        if pressed(ctrl, Key::Backslash) {
+            let view = if self.s.view == View::Split { View::Edit } else { View::Split };
+            self.set_view(ctx, view);
         }
         if pressed(ctrl, Key::O) {
             self.request(Pending::Open, ctx);
@@ -554,6 +586,17 @@ impl Rustpad {
                 ui.checkbox(&mut self.s.show_sidebar, "Sidebar   (Ctrl+Shift+E)");
                 ui.checkbox(&mut self.s.word_wrap, "Word wrap");
                 ui.separator();
+                for (view, label, keys) in [
+                    (View::Edit, "Editor", ""),
+                    (View::Preview, "Preview", "Ctrl+Shift+V"),
+                    (View::Split, "Editor + Preview", "Ctrl+\\"),
+                ] {
+                    let button = egui::Button::selectable(self.s.view == view, label).shortcut_text(keys);
+                    if ui.add(button).clicked() {
+                        self.set_view(ctx, view);
+                    }
+                }
+                ui.separator();
                 if item(ui, "Zoom in", "Ctrl+Plus") {
                     self.zoom(1.0);
                 }
@@ -641,6 +684,10 @@ impl Rustpad {
                 ui.separator();
                 ui.label("On top");
             }
+            if self.s.view != View::Edit {
+                ui.separator();
+                ui.label("Preview");
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let state = match (self.dirty, self.path.is_some(), self.s.autosave) {
                     (false, true, _) => "Saved",
@@ -701,6 +748,52 @@ impl Rustpad {
                 }
             }
         });
+    }
+
+    // ---------- preview ----------
+
+    fn preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, now: f64) {
+        let dir = self.base_dir();
+        let zoom = self.s.font_size / DEFAULT_FONT_SIZE;
+        let (changed, links) = preview::show(ui, &mut self.md_cache, &mut self.text, dir.as_deref(), zoom);
+        if changed {
+            // A task-list box was ticked.
+            self.edited(now);
+        }
+        for url in links {
+            self.follow_link(&url, dir.as_deref(), ctx);
+        }
+    }
+
+    /// The folder relative links and images are resolved against.
+    fn base_dir(&self) -> Option<PathBuf> {
+        match &self.path {
+            Some(p) => p.parent().map(Path::to_path_buf),
+            None => self.explorer.root.clone(),
+        }
+    }
+
+    fn follow_link(&mut self, url: &str, dir: Option<&Path>, ctx: &egui::Context) {
+        use preview::LinkTarget;
+        match preview::resolve_link(url, dir) {
+            // explorer.exe hands a URL to the default browser or mail app.
+            LinkTarget::Web(url) => {
+                let _ = std::process::Command::new("explorer").arg(url).spawn();
+            }
+            LinkTarget::Markdown(path) => {
+                if self.path.as_deref() != Some(path.as_path()) {
+                    self.request(Pending::OpenPath(path), ctx);
+                }
+            }
+            LinkTarget::Other(path) if path.is_dir() => {
+                let _ = std::process::Command::new("explorer").arg(path).spawn();
+            }
+            LinkTarget::Other(path) => self.sidebar_action(explorer::Action::Reveal(path), ctx),
+            LinkTarget::Missing(path) => {
+                self.error = Some(format!("This link points to a file that doesn't exist:\n{}", path.display()));
+            }
+            LinkTarget::Ignore => {}
+        }
     }
 
     // ---------- folders ----------
@@ -965,7 +1058,23 @@ impl eframe::App for Rustpad {
                 self.sidebar_action(action, ctx);
             }
         }
-        egui::CentralPanel::default().frame(text_frame).show(ui, |ui| self.editor(ui, now));
+        match self.s.view {
+            View::Edit => {
+                egui::CentralPanel::default().frame(text_frame).show(ui, |ui| self.editor(ui, now));
+            }
+            View::Preview => {
+                egui::CentralPanel::default().frame(text_frame).show(ui, |ui| self.preview(ui, ctx, now));
+            }
+            View::Split => {
+                let half = ui.available_width() / 2.0;
+                egui::Panel::right("preview-pane")
+                    .frame(text_frame)
+                    .resizable(true)
+                    .default_size(half)
+                    .show(ui, |ui| self.preview(ui, ctx, now));
+                egui::CentralPanel::default().frame(text_frame).show(ui, |ui| self.editor(ui, now));
+            }
+        }
 
         if self.focus_mode && now < self.focus_hint_until {
             egui::Area::new(egui::Id::unique("focus-hint"))
@@ -994,6 +1103,20 @@ impl eframe::App for Rustpad {
             self.saved_settings = self.s.clone();
         }
     }
+}
+
+/// Segoe UI Symbol, read from Windows at startup (not bundled), as a last
+/// fallback for symbols such as the preview's copy-code icon that the
+/// emoji font lacks.
+fn add_symbol_font(ctx: &egui::Context) {
+    use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+    let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    let Ok(bytes) = std::fs::read(Path::new(&windir).join("Fonts").join("seguisym.ttf")) else { return };
+    let families = [egui::FontFamily::Proportional, egui::FontFamily::Monospace]
+        .into_iter()
+        .map(|family| InsertFontFamily { family, priority: FontPriority::Lowest })
+        .collect();
+    ctx.add_font(FontInsert::new("segoe-ui-symbol", egui::FontData::from_owned(bytes), families));
 }
 
 /// The window icon: the same logo that build.rs embeds in the .exe.
