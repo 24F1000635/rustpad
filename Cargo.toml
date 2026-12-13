@@ -1,8 +1,24 @@
 [package]
 name = "rustpad"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
+description = "A minimal Markdown-only, transparent, dark-themed notepad for Windows"
+repository = "https://github.com/24F1000635/rustpad.md"
 
 [dependencies]
-eframe = "0.38.0"
+# Only what a Windows notepad needs: OpenGL renderer (lighter and more
+# compatible than wgpu), built-in fonts, clipboard and screen-reader support.
+eframe = { version = "0.38.0", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "clipboard",
+    "accesskit",
+] }
 rfd = "0.18.0"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

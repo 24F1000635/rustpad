@@ -1,0 +1,31 @@
+name: Release
+
+# Push a tag like v0.2.0 to build rustpad.exe and publish it as a GitHub Release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Copy-Item target/release/rustpad.exe rustpad.exe
+          gh release create $env:GITHUB_REF_NAME rustpad.exe `
+            --title "rustpad $env:GITHUB_REF_NAME" `
+            --notes-file .github/release-notes.md

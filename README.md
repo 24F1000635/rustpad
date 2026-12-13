@@ -1,31 +1,53 @@
 # rustpad.md
 
-A minimal Markdown-only notepad for Windows, written in Rust with [egui](https://github.com/emilk/egui).
+A lightweight, Markdown-only notepad for Windows: dark, see-through and always ready to sit on top of whatever you're working on. Written in Rust with [egui](https://github.com/emilk/egui).
+
+- **One ~6 MB portable `.exe`.** No installer and no runtimes to install.
+- **Markdown only:** opens and saves `.md` files, with syntax highlighting as you type.
+- **Transparent and dark:** set the opacity, pin it on top and take notes over a video, docs or code.
+
+## Install
+
+1. Go to [**Releases**](https://github.com/24F1000635/rustpad.md/releases/latest) and download `rustpad.exe`.
+2. Double-click it.
+
+Windows may say **"Windows protected your PC"** because the app isn't code-signed. Click **More info → Run anyway**.
+
+**To open `.md` files with rustpad by default:** right-click a `.md` file → **Open with** → **Choose another app** → **More apps** → **Look for another app on this PC** → pick `rustpad.exe` → tick **Always**.
 
 ## Features
 
-- Opens and saves **`.md` files only** (any name you save under gets `.md` added)
-- **Dark theme** with a **transparent window**: adjust it in *View → Background opacity*
-- New / Open / Save / Save As, with a prompt before discarding unsaved changes
-- Word wrap toggle, zoom, line/column status bar
-- Drag a `.md` file onto the window or the `.exe` to open it
+| Feature | How |
+|---|---|
+| Markdown highlighting | Headings, **bold**, *italic*, `code`, code blocks, links, quotes, lists, `- [ ]` checkboxes |
+| Transparent window | *View → Background opacity* |
+| Always on top | `Ctrl+T` |
+| Focus mode (hides the menu and status bar) | `F11` (or `Esc` to exit) |
+| Find / Replace | `Ctrl+F` / `Ctrl+H` |
+| Bold / Italic / Link the selection | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` |
+| Autosave | On by default (*File → Autosave*): saves 2 s after you stop typing, once the file has a name |
+| Word, character and **LLM token** counts | Status bar (tokens ≈ characters ÷ 4) |
+| Remembers your settings and last file | Stored in `%APPDATA%\rustpad\settings.ini` |
+| Open by drag and drop | Drop a `.md` file onto the window or the `.exe` |
 
-## Shortcuts
+### All shortcuts
 
 | Action | Keys |
 |---|---|
-| New | Ctrl+N |
-| Open | Ctrl+O |
-| Save | Ctrl+S |
-| Save As | Ctrl+Shift+S |
-| Zoom in / out / reset | Ctrl+Plus / Ctrl+Minus / Ctrl+0 |
+| New / Open / Save / Save As | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
+| Find / Replace | `Ctrl+F` / `Ctrl+H` |
+| Bold / Italic / Link | `Ctrl+B` / `Ctrl+I` / `Ctrl+K` |
+| Always on top | `Ctrl+T` |
+| Focus mode | `F11` |
+| Zoom in / out / reset | `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` |
+| Undo / Redo | `Ctrl+Z` / `Ctrl+Y` |
 
-## Build
+## Build from source
 
-Requires Rust and, on Windows, the Visual Studio C++ Build Tools.
+Requires [Rust](https://rustup.rs) and, on Windows, the Visual Studio C++ Build Tools.
 
 ```
 cargo build --release
 ```
 
-The app is at `target\release\rustpad.exe`.
+The app is at `target\release\rustpad.exe`. To publish a new release, push a version tag (for example `git tag v0.3.0 && git push origin v0.3.0`). GitHub Actions then builds the `.exe` and attaches it to a release.
