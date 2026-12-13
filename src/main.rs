@@ -135,6 +135,11 @@ struct Rustpad {
     was_focused: bool,
     /// Parsed state for the rendered preview.
     md_cache: egui_commonmark::CommonMarkCache,
+    /// Byte offset the editor should scroll to on its next frame.
+    scroll_to: Option<usize>,
+    /// Focus the editor when it's next drawn. (Focusing a widget that isn't
+    /// on screen this frame, like the editor while previewing, gets dropped.)
+    focus_editor: bool,
 }
 
 /// Rejects names Windows can't use for a file or folder.
@@ -188,6 +193,8 @@ impl Rustpad {
             prompt: None,
             was_focused: true,
             md_cache: Default::default(),
+            scroll_to: None,
+            focus_editor: false,
         }
     }
 
@@ -337,7 +344,7 @@ impl Rustpad {
 
     /// Wrap the selection in Markdown markers, e.g. `**` for bold.
     fn wrap_selection(&mut self, ctx: &egui::Context, before: &str, after: &str, now: f64) {
-        self.leave_preview(ctx);
+        self.leave_preview();
         let end_of_text = self.text.chars().count();
         let sel = self.selection(ctx).unwrap_or(end_of_text..end_of_text);
         let (a, b) = (char_to_byte(&self.text, sel.start), char_to_byte(&self.text, sel.end));
@@ -351,7 +358,7 @@ impl Rustpad {
     // ---------- find & replace ----------
 
     fn open_find(&mut self, ctx: &egui::Context, replace: bool) {
-        self.leave_preview(ctx);
+        self.leave_preview();
         // Pre-fill the search box with a short, single-line selection.
         if let Some(sel) = self.selection(ctx).filter(|r| !r.is_empty()) {
             let (a, b) = (char_to_byte(&self.text, sel.start), char_to_byte(&self.text, sel.end));
@@ -425,18 +432,16 @@ impl Rustpad {
         }));
     }
 
-    fn set_view(&mut self, ctx: &egui::Context, view: View) {
+    fn set_view(&mut self, view: View) {
         self.s.view = view;
-        if view != View::Preview {
-            ctx.memory_mut(|m| m.request_focus(editor_id()));
-        }
+        self.focus_editor = view != View::Preview;
     }
 
     /// Editing commands need the editor on screen; switch back to it from the
     /// preview-only view.
-    fn leave_preview(&mut self, ctx: &egui::Context) {
+    fn leave_preview(&mut self) {
         if self.s.view == View::Preview {
-            self.set_view(ctx, View::Edit);
+            self.set_view(View::Edit);
         }
     }
 
@@ -475,11 +480,11 @@ impl Rustpad {
         }
         if pressed(ctrl_shift, Key::V) {
             let view = if self.s.view == View::Preview { View::Edit } else { View::Preview };
-            self.set_view(ctx, view);
+            self.set_view(view);
         }
         if pressed(ctrl, Key::Backslash) {
             let view = if self.s.view == View::Split { View::Edit } else { View::Split };
-            self.set_view(ctx, view);
+            self.set_view(view);
         }
         if pressed(ctrl, Key::O) {
             self.request(Pending::Open, ctx);
@@ -593,7 +598,7 @@ impl Rustpad {
                 ] {
                     let button = egui::Button::selectable(self.s.view == view, label).shortcut_text(keys);
                     if ui.add(button).clicked() {
-                        self.set_view(ctx, view);
+                        self.set_view(view);
                     }
                 }
                 ui.separator();
@@ -719,6 +724,9 @@ impl Rustpad {
                 let job = markdown::layout(text, font_size, width, &matches, current);
                 ui.ctx().fonts_mut(|f| f.layout_job(job))
             };
+            if std::mem::take(&mut self.focus_editor) {
+                ui.memory_mut(|m| m.request_focus(editor_id()));
+            }
             let output = egui::TextEdit::multiline(&mut self.text)
                 .id(editor_id())
                 .font(egui::FontId::monospace(font_size))
@@ -740,12 +748,14 @@ impl Rustpad {
                 let col = before.rsplit('\n').next().map_or(0, |s| s.chars().count()) + 1;
                 self.cursor = (line, col);
             }
+            let mut target = self.scroll_to.take();
             if std::mem::take(&mut self.find.scroll) {
-                if let Some(r) = &self.find.current {
-                    let at = CCursor::new(byte_to_char(&self.text, r.start));
-                    let rect = output.galley.pos_from_cursor(at).translate(output.galley_pos.to_vec2());
-                    ui.scroll_to_rect(rect, Some(egui::Align::Center));
-                }
+                target = target.or(self.find.current.as_ref().map(|r| r.start));
+            }
+            if let Some(byte) = target {
+                let at = CCursor::new(byte_to_char(&self.text, byte));
+                let rect = output.galley.pos_from_cursor(at).translate(output.galley_pos.to_vec2());
+                ui.scroll_to_rect(rect, Some(egui::Align::Center));
             }
         });
     }
@@ -755,14 +765,30 @@ impl Rustpad {
     fn preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, now: f64) {
         let dir = self.base_dir();
         let zoom = self.s.font_size / DEFAULT_FONT_SIZE;
-        let (changed, links) = preview::show(ui, &mut self.md_cache, &mut self.text, dir.as_deref(), zoom);
-        if changed {
+        let out = preview::show(ui, &mut self.md_cache, &mut self.text, dir.as_deref(), zoom);
+        if out.changed {
             // A task-list box was ticked.
             self.edited(now);
         }
-        for url in links {
+        for url in out.links {
             self.follow_link(&url, dir.as_deref(), ctx);
         }
+        if let Some(line) = out.clicked_line {
+            self.go_to_line(ctx, line);
+        }
+    }
+
+    /// Show the editor with `line` (0-based) selected and scrolled into view.
+    fn go_to_line(&mut self, ctx: &egui::Context, line: usize) {
+        let start = self.text.split_inclusive('\n').take(line).map(str::len).sum::<usize>();
+        let rest = &self.text[start..];
+        let end = start + rest.find('\n').map_or(rest.len(), |n| n);
+        let end = if self.text[start..end].ends_with('\r') { end - 1 } else { end };
+        self.leave_preview();
+        let chars = byte_to_char(&self.text, start)..byte_to_char(&self.text, end);
+        self.select(ctx, chars, false);
+        self.scroll_to = Some(start);
+        self.focus_editor = true;
     }
 
     /// The folder relative links and images are resolved against.
@@ -1135,6 +1161,105 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Runs one frame of the preview (or the editor, once it has switched).
+    fn preview_frame(ctx: &egui::Context, app: &mut Rustpad, events: Vec<egui::Event>) -> egui::FullOutput {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 3000.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| match app.s.view {
+                View::Preview => app.preview(ui, &ctx, 0.0),
+                _ => app.editor(ui, 0.0),
+            });
+        });
+        // No GPU here to upload font textures to.
+        out.textures_delta.clear();
+        out
+    }
+
+    /// Where `needle` was drawn on screen, if it was.
+    fn find_text(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<egui::Pos2> {
+        fn walk(shape: &egui::Shape, needle: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, needle)),
+                egui::Shape::Text(t) => {
+                    let text = t.galley.text();
+                    let byte = text.find(needle)?;
+                    let chars = text[..byte].chars().count() + 1;
+                    Some(t.pos + t.galley.pos_from_cursor(CCursor::new(chars)).center().to_vec2())
+                }
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|c| walk(&c.shape, needle))
+    }
+
+    #[test]
+    fn clicking_preview_text_selects_its_source_line() {
+        let text = "# Project notes\n\nSome **bold** paragraph text here.\n\n> [!NOTE]\n> Alerts render like on GitHub.\n\n## Tasks\n\n- [x] Write the parser\n- [ ] Add preview mode\n- [ ] Ship it\n\n| Feature | Status |\n|---------|--------|\n| Tables  | done   |\n| Images  | later  |\n\n```rust\nfn main() {\n    println!(\"hello\");\n}\n```\n\n1. First\n2. Second\n\nLast paragraph.\n";
+        let cases = [
+            ("Project notes", 0), ("paragraph", 2), ("Alerts render", 5), ("Tasks", 7),
+            ("Write the parser", 9), ("Add preview mode", 10), ("Ship it", 11),
+            ("Feature", 13), ("Tables", 15), ("later", 16),
+            ("main()", 19), ("println", 20), ("First", 24), ("Second", 25), ("Last paragraph", 27),
+        ];
+        let mut wrong = Vec::new();
+        for (needle, want) in cases {
+            let ctx = egui::Context::default();
+            let mut app = Rustpad::new(Settings::default());
+            app.text = text.to_owned();
+            app.s.view = View::Preview;
+            preview_frame(&ctx, &mut app, vec![]);
+            let out = preview_frame(&ctx, &mut app, vec![]);
+            let pos = find_text(&out.shapes, needle).unwrap_or_else(|| panic!("{needle:?} wasn't drawn"));
+
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            preview_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(pos), button(true)]);
+            preview_frame(&ctx, &mut app, vec![button(false)]);
+
+            assert_eq!(app.s.view, View::Edit, "clicking {needle:?} should switch to the editor");
+            let sel = app.selection(&ctx).expect("a selection");
+            let (a, b) = (char_to_byte(&app.text, sel.start), char_to_byte(&app.text, sel.end));
+            let got = app.text[..a].matches('\n').count();
+            let line = text.lines().nth(want).unwrap();
+            if got != want || &app.text[a..b] != line {
+                wrong.push(format!("{needle:?}: want line {want} {line:?}, got line {got} {:?}", &app.text[a..b]));
+            }
+            // The editor takes focus once it's drawn.
+            preview_frame(&ctx, &mut app, vec![]);
+            assert!(ctx.memory(|m| m.has_focus(editor_id())), "editor focused after clicking {needle:?}");
+        }
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn clicking_a_link_or_checkbox_does_not_jump() {
+        let ctx = egui::Context::default();
+        let mut app = Rustpad::new(Settings::default());
+        app.text = "See [the docs](https://example.com) now.\n".to_owned();
+        app.s.view = View::Preview;
+        preview_frame(&ctx, &mut app, vec![]);
+        let out = preview_frame(&ctx, &mut app, vec![]);
+        let pos = find_text(&out.shapes, "the docs").expect("link drawn");
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        preview_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(pos), button(true)]);
+        preview_frame(&ctx, &mut app, vec![button(false)]);
+        assert_eq!(app.s.view, View::Preview);
     }
 
     #[test]

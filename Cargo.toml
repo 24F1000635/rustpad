@@ -1,6 +1,6 @@
 [package]
 name = "rustpad"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 description = "A minimal Markdown-only, transparent, dark-themed notepad for Windows"
 repository = "https://github.com/24F1000635/rustpad.md"
@@ -19,6 +19,8 @@ eframe = { version = "0.38.0", default-features = false, features = [
 rfd = "0.18.0"
 # Rendered Markdown preview (GitHub-style): tables, task lists, alerts, footnotes.
 egui_commonmark = { version = "0.27.0", default-features = false, features = ["pulldown_cmark", "load-images"] }
+# Where each rendered block came from in the source, for click-to-jump.
+egui_commonmark_backend = { version = "0.27.0", default-features = false }
 # Local images in the preview: PNG, JPEG and GIF only, to keep the exe small.
 egui_extras = { version = "0.38.0", default-features = false, features = ["file", "image"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }

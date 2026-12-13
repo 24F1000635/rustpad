@@ -15,7 +15,7 @@ if you want .md files to open in rustpad by default: right-click any .md file â†
 
 ## what it can do
 
-- **preview like github** - `Ctrl+Shift+V` shows the file rendered (tables, task lists, code blocks, `> [!NOTE]` alerts, footnotes, local images). `Ctrl+\` puts the editor and preview side by side. you can tick `- [ ]` boxes right in the preview, and clicking a link to another .md file opens it in rustpad
+- **preview like github** - `Ctrl+Shift+V` shows the file rendered (tables, task lists, code blocks, `> [!NOTE]` alerts, footnotes, local images). `Ctrl+\` puts the editor and preview side by side. you can tick `- [ ]` boxes right in the preview, and clicking a link to another .md file opens it in rustpad. click any line in the preview and it jumps to that line in the editor (highlighted) so you don't have to go looking for it
 - **folders like vs code** - open a folder (`Ctrl+Shift+O` or just drop it on the window) and your notes show up in a sidebar. **+ File** / **+ Folder** to make new ones, right-click for rename or show in file explorer. `Ctrl+Shift+E` hides the sidebar
 - **markdown highlighting** while you type - headings, bold, italic, code, links, quotes, lists, checkboxes
 - **transparent window** - change it in View â†’ Background opacity
