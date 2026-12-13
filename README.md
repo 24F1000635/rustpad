@@ -6,6 +6,22 @@ it's one small `.exe` (around 7 MB). no installer, nothing else to install.
 
 ## install
 
+easiest way: copy this into powershell (or windows terminal) and press enter. it downloads the latest `rustpad.exe` into your Downloads folder and opens it
+
+```powershell
+$ProgressPreference='SilentlyContinue'; iwr https://github.com/24F1000635/rustpad.md/releases/latest/download/rustpad.exe -OutFile "$HOME\Downloads\rustpad.exe"; start "$HOME\Downloads\rustpad.exe"
+```
+
+using cmd instead? this just downloads it:
+
+```bat
+curl -L -o "%USERPROFILE%\Downloads\rustpad.exe" https://github.com/24F1000635/rustpad.md/releases/latest/download/rustpad.exe
+```
+
+run the same command again any time to update to the newest version (close rustpad first).
+
+or do it by hand:
+
 1. go to [releases](https://github.com/24F1000635/rustpad.md/releases/latest) and download `rustpad.exe`
 2. double-click it
 
