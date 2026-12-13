@@ -4,6 +4,7 @@
 mod explorer;
 mod icon;
 mod markdown;
+mod math;
 mod preview;
 mod settings;
 
@@ -55,11 +56,13 @@ fn main() -> eframe::Result {
         "rustpad",
         options,
         Box::new(move |cc| {
-            // Always dark, regardless of the Windows light/dark setting.
-            cc.egui_ctx.set_theme(egui::Theme::Dark);
+            // Dark unless light mode was picked (not following the Windows setting).
+            apply_theme(&cc.egui_ctx, settings.light);
             // PNG/JPEG/GIF images in the Markdown preview.
             egui_extras::install_image_loaders(&cc.egui_ctx);
             add_symbol_font(&cc.egui_ctx);
+            // Cambria Math for LaTeX in the preview (read from Windows, not bundled).
+            math::install_font(&cc.egui_ctx);
             let mut app = Rustpad::new(settings);
             if let Some(folder) = start_folder {
                 app.open_folder(folder);
@@ -590,6 +593,9 @@ impl Rustpad {
                 }
                 ui.checkbox(&mut self.s.show_sidebar, "Sidebar   (Ctrl+Shift+E)");
                 ui.checkbox(&mut self.s.word_wrap, "Word wrap");
+                if ui.checkbox(&mut self.s.light, "Light mode").changed() {
+                    apply_theme(ctx, self.s.light);
+                }
                 ui.separator();
                 for (view, label, keys) in [
                     (View::Edit, "Editor", ""),
@@ -940,7 +946,7 @@ impl Rustpad {
                 }
                 submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if let Some(err) = &p.error {
-                    ui.colored_label(egui::Color32::from_rgb(224, 108, 117), err);
+                    ui.colored_label(ui.visuals().error_fg_color, err);
                 }
                 ui.horizontal(|ui| {
                     submit |= ui.button("OK").clicked();
@@ -1131,6 +1137,12 @@ impl eframe::App for Rustpad {
     }
 }
 
+/// Switch egui and the editor highlighting between the dark and light themes.
+fn apply_theme(ctx: &egui::Context, light: bool) {
+    ctx.set_theme(if light { egui::Theme::Light } else { egui::Theme::Dark });
+    markdown::set_light(light);
+}
+
 /// Segoe UI Symbol, read from Windows at startup (not bundled), as a last
 /// fallback for symbols such as the preview's copy-code icon that the
 /// emoji font lacks.
@@ -1138,7 +1150,7 @@ fn add_symbol_font(ctx: &egui::Context) {
     use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
     let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
     let Ok(bytes) = std::fs::read(Path::new(&windir).join("Fonts").join("seguisym.ttf")) else { return };
-    let families = [egui::FontFamily::Proportional, egui::FontFamily::Monospace]
+    let families = [egui::FontFamily::Proportional, egui::FontFamily::Monospace, egui::FontFamily::Name("math".into())]
         .into_iter()
         .map(|family| InsertFontFamily { family, priority: FontPriority::Lowest })
         .collect();
@@ -1240,6 +1252,51 @@ mod tests {
             assert!(ctx.memory(|m| m.has_focus(editor_id())), "editor focused after clicking {needle:?}");
         }
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    /// Renders `text` in the preview and returns what was drawn.
+    fn render_preview(text: &str) -> (egui::Context, Rustpad, egui::FullOutput) {
+        let ctx = egui::Context::default();
+        let mut app = Rustpad::new(Settings::default());
+        app.text = text.to_owned();
+        app.s.view = View::Preview;
+        preview_frame(&ctx, &mut app, vec![]);
+        let out = preview_frame(&ctx, &mut app, vec![]);
+        (ctx, app, out)
+    }
+
+    #[test]
+    fn dollar_amounts_stay_plain_text() {
+        let (_, _, out) = render_preview("It costs $5 and $10 today.\n");
+        let drawn: String = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(drawn, "It costs $5 and $10 today.");
+    }
+
+    #[test]
+    fn clicking_maths_jumps_to_its_lines() {
+        let text = "# Maths\n\nInline $x^2$ here.\n\n$$\n\\frac{a}{b}\n$$\n\nAfter the block.\n";
+        let (ctx, mut app, out) = render_preview(text);
+        // The display formula is drawn: find its numerator ("a", or maths
+        // italic "𝑎" once another test has loaded Cambria Math).
+        let pos = out.shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if matches!(t.galley.text(), "a" | "𝑎") => Some(t.pos + t.galley.rect.center().to_vec2()),
+            _ => None,
+        });
+        let pos = pos.expect("numerator drawn");
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        preview_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(pos), button(true)]);
+        preview_frame(&ctx, &mut app, vec![button(false)]);
+        assert_eq!(app.s.view, View::Edit);
+        let sel = app.selection(&ctx).unwrap();
+        let line = app.text[..char_to_byte(&app.text, sel.start)].matches('\n').count();
+        assert!((4..=6).contains(&line), "clicked the formula, got line {line}");
     }
 
     #[test]

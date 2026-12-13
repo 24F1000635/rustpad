@@ -66,7 +66,9 @@ pub fn show(
             let pad = ((full.width() - MAX_WIDTH * zoom) / 2.0).max(0.0);
             let column = full.shrink2(egui::vec2(pad, 0.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
-                let mut viewer = CommonMarkViewer::new().alerts(github_dark_alerts());
+                // $x^2$ and $$...$$ are drawn by our own small LaTeX renderer.
+                let math: &egui_commonmark::RenderMathFn = &crate::math::show;
+                let mut viewer = CommonMarkViewer::new().alerts(github_alerts(ui.visuals().dark_mode)).render_math_fn(Some(math));
                 // Relative image paths are relative to the file, not to wherever rustpad was started.
                 if let Some(dir) = base_dir {
                     viewer = viewer.default_implicit_uri_scheme(file_uri_prefix(dir));
@@ -220,7 +222,9 @@ fn text_at(ctx: &egui::Context, layer: egui::LayerId, area: egui::Rect, pos: egu
 
 /// Of `lines`, the one containing `needle` that's closest to `guess`.
 fn find_line(text: &str, needle: &str, lines: Range<usize>, guess: usize) -> Option<usize> {
-    if needle.is_empty() {
+    // One or two characters (a list number, a variable in a formula) match
+    // too many lines to be useful.
+    if needle.chars().count() < 3 {
         return None;
     }
     text.split('\n')
@@ -232,21 +236,23 @@ fn find_line(text: &str, needle: &str, lines: Range<usize>, guess: usize) -> Opt
         .min_by_key(|&i| i.abs_diff(guess))
 }
 
-/// `> [!NOTE]` and friends, in GitHub's dark-theme colours (the crate's
-/// defaults are hard to read on a dark background).
-fn github_dark_alerts() -> AlertBundle {
+/// `> [!NOTE]` and friends, in GitHub's colours for the current theme (the
+/// crate's defaults are hard to read on a dark background).
+fn github_alerts(dark: bool) -> AlertBundle {
     let alert = |rgb: [u8; 3], icon, id: &str, name: &str| Alert {
         accent_color: egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
         icon,
         identifier: id.to_owned(),
         identifier_rendered: name.to_owned(),
     };
+    // GitHub's (dark, light) colours.
+    let pick = |d: [u8; 3], l: [u8; 3]| if dark { d } else { l };
     AlertBundle::from_alerts(vec![
-        alert([68, 147, 248], 'ℹ', "NOTE", "Note"),
-        alert([63, 185, 80], '💡', "TIP", "Tip"),
-        alert([171, 125, 248], '💬', "IMPORTANT", "Important"),
-        alert([210, 153, 34], '⚠', "WARNING", "Warning"),
-        alert([248, 81, 73], '⛔', "CAUTION", "Caution"),
+        alert(pick([68, 147, 248], [9, 105, 218]), 'ℹ', "NOTE", "Note"),
+        alert(pick([63, 185, 80], [26, 127, 55]), '💡', "TIP", "Tip"),
+        alert(pick([171, 125, 248], [130, 80, 223]), '💬', "IMPORTANT", "Important"),
+        alert(pick([210, 153, 34], [154, 103, 0]), '⚠', "WARNING", "Warning"),
+        alert(pick([248, 81, 73], [207, 34, 46]), '⛔', "CAUTION", "Caution"),
     ])
 }
 
@@ -358,6 +364,7 @@ mod tests {
         assert_eq!(find_line(text, "later", 0..3, 0), Some(2));
         assert_eq!(find_line(text, "missing", 0..3, 0), None);
         assert_eq!(find_line(text, "later", 0..2, 0), None); // outside the range
+        assert_eq!(find_line(text, "c", 0..3, 0), None); // too short to trust
     }
 
     #[test]

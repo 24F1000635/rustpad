@@ -35,6 +35,8 @@ pub struct Settings {
     pub last_folder: Option<PathBuf>,
     pub show_sidebar: bool,
     pub view: View,
+    /// Light theme instead of the default dark one.
+    pub light: bool,
 }
 
 pub const DEFAULT_FONT_SIZE: f32 = 15.0;
@@ -51,6 +53,7 @@ impl Default for Settings {
             last_folder: None,
             show_sidebar: true,
             view: View::Edit,
+            light: false,
         }
     }
 }
@@ -78,6 +81,7 @@ impl Settings {
                 "last_file" if !value.is_empty() => s.last_file = Some(PathBuf::from(value)),
                 "last_folder" if !value.is_empty() => s.last_folder = Some(PathBuf::from(value)),
                 "show_sidebar" => s.show_sidebar = flag,
+                "theme" => s.light = value == "light",
                 "view" => {
                     s.view = match value {
                         "preview" => View::Preview,
@@ -98,7 +102,7 @@ impl Settings {
         }
         let show = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         let text = format!(
-            "opacity = {}\nfont_size = {}\nword_wrap = {}\nalways_on_top = {}\nautosave = {}\nlast_file = {}\nlast_folder = {}\nshow_sidebar = {}\nview = {}\n",
+            "opacity = {}\nfont_size = {}\nword_wrap = {}\nalways_on_top = {}\nautosave = {}\nlast_file = {}\nlast_folder = {}\nshow_sidebar = {}\nview = {}\ntheme = {}\n",
             self.opacity,
             self.font_size,
             self.word_wrap,
@@ -108,6 +112,7 @@ impl Settings {
             show(&self.last_folder),
             self.show_sidebar,
             self.view.as_str(),
+            if self.light { "light" } else { "dark" },
         );
         let _ = std::fs::write(path, text);
     }

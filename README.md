@@ -1,6 +1,6 @@
 # rustpad.md
 
-my own notepad for windows, made in rust. it only does markdown (.md) files, it's always dark and the window is see-through so i can keep notes on top of a video or docs or whatever i'm working on.
+my own notepad for windows, made in rust. it only does markdown (.md) files, it's dark (or light if you want) and the window is see-through so i can keep notes on top of a video or docs or whatever i'm working on.
 
 it's one small `.exe` (around 7 MB). no installer, nothing else to install.
 
@@ -16,6 +16,8 @@ if you want .md files to open in rustpad by default: right-click any .md file �
 ## what it can do
 
 - **preview like github** - `Ctrl+Shift+V` shows the file rendered (tables, task lists, code blocks, `> [!NOTE]` alerts, footnotes, local images). `Ctrl+\` puts the editor and preview side by side. you can tick `- [ ]` boxes right in the preview, and clicking a link to another .md file opens it in rustpad. click any line in the preview and it jumps to that line in the editor (highlighted) so you don't have to go looking for it
+- **latex math** in the preview - `$E = mc^2$` inline or `$$ ... $$` on its own line. fractions, roots, powers and subscripts, sums / integrals / limits, greek letters, ℝ ℕ etc, vectors and most common symbols. it uses the cambria math font that's already on windows so it doesn't make the exe bigger. it's not all of latex though, stuff like matrices and `\begin{...}` blocks just show up as the raw text
+- **light mode** - View → Light mode. dark is still the default
 - **folders like vs code** - open a folder (`Ctrl+Shift+O` or just drop it on the window) and your notes show up in a sidebar. **+ File** / **+ Folder** to make new ones, right-click for rename or show in file explorer. `Ctrl+Shift+E` hides the sidebar
 - **markdown highlighting** while you type - headings, bold, italic, code, links, quotes, lists, checkboxes
 - **transparent window** - change it in View → Background opacity

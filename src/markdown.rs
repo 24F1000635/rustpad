@@ -7,18 +7,63 @@ use eframe::egui::{
     text::{LayoutJob, TextFormat},
 };
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-const TEXT: Color32 = Color32::from_rgb(220, 223, 228);
-const HEADING: Color32 = Color32::from_rgb(97, 175, 239);
-const BOLD: Color32 = Color32::from_rgb(229, 192, 123);
-const ITALIC: Color32 = Color32::from_rgb(198, 120, 221);
-const CODE: Color32 = Color32::from_rgb(152, 195, 121);
-const LINK: Color32 = Color32::from_rgb(86, 182, 194);
-const MARKER: Color32 = Color32::from_rgb(224, 108, 117);
-const MUTED: Color32 = Color32::from_rgb(140, 146, 156);
-const CODE_BG: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 40);
-const MATCH_BG: Color32 = Color32::from_rgba_premultiplied(90, 75, 20, 140);
-const CURRENT_BG: Color32 = Color32::from_rgba_premultiplied(150, 110, 0, 200);
+/// Editor colours for one theme.
+pub struct Palette {
+    text: Color32,
+    heading: Color32,
+    bold: Color32,
+    italic: Color32,
+    code: Color32,
+    link: Color32,
+    marker: Color32,
+    muted: Color32,
+    code_bg: Color32,
+    match_bg: Color32,
+    current_bg: Color32,
+}
+
+/// One Dark-ish colours.
+const DARK: Palette = Palette {
+    text: Color32::from_rgb(220, 223, 228),
+    heading: Color32::from_rgb(97, 175, 239),
+    bold: Color32::from_rgb(229, 192, 123),
+    italic: Color32::from_rgb(198, 120, 221),
+    code: Color32::from_rgb(152, 195, 121),
+    link: Color32::from_rgb(86, 182, 194),
+    marker: Color32::from_rgb(224, 108, 117),
+    muted: Color32::from_rgb(140, 146, 156),
+    code_bg: Color32::from_rgba_premultiplied(18, 18, 18, 40),
+    match_bg: Color32::from_rgba_premultiplied(90, 75, 20, 140),
+    current_bg: Color32::from_rgba_premultiplied(150, 110, 0, 200),
+};
+
+/// One Light-ish colours, dark enough to read on white.
+const LIGHT: Palette = Palette {
+    text: Color32::from_rgb(36, 41, 47),
+    heading: Color32::from_rgb(9, 105, 218),
+    bold: Color32::from_rgb(154, 103, 0),
+    italic: Color32::from_rgb(166, 38, 164),
+    code: Color32::from_rgb(26, 127, 55),
+    link: Color32::from_rgb(1, 132, 188),
+    marker: Color32::from_rgb(207, 34, 46),
+    muted: Color32::from_rgb(110, 119, 129),
+    code_bg: Color32::from_rgba_premultiplied(0, 0, 0, 14),
+    match_bg: Color32::from_rgba_premultiplied(200, 170, 40, 110),
+    current_bg: Color32::from_rgba_premultiplied(230, 140, 0, 170),
+};
+
+static LIGHT_THEME: AtomicBool = AtomicBool::new(false);
+
+/// Switch the editor colours to match the app's theme.
+pub fn set_light(light: bool) {
+    LIGHT_THEME.store(light, Ordering::Relaxed);
+}
+
+fn pal() -> &'static Palette {
+    if LIGHT_THEME.load(Ordering::Relaxed) { &LIGHT } else { &DARK }
+}
 
 /// Build a coloured layout for `text`.
 /// `matches` are byte ranges to highlight as search results (sorted, non-overlapping);
@@ -32,7 +77,7 @@ pub fn layout(
 ) -> LayoutJob {
     let base = TextFormat {
         font_id: FontId::monospace(font_size),
-        color: TEXT,
+        color: pal().text,
         ..Default::default()
     };
     let spans = highlight(text, &base);
@@ -54,7 +99,7 @@ pub fn layout(
             }
             let (end, fmt) = match matches.get(m) {
                 Some(hit) if hit.start <= pos => {
-                    let bg = if current == Some(hit) { CURRENT_BG } else { MATCH_BG };
+                    let bg = if current == Some(hit) { pal().current_bg } else { pal().match_bg };
                     (hit.end.min(range.end), TextFormat { background: bg, ..format.clone() })
                 }
                 Some(hit) if hit.start < range.end => (hit.start, format.clone()),
@@ -89,38 +134,38 @@ fn highlight(text: &str, base: &TextFormat) -> Vec<(Range<usize>, TextFormat)> {
 
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
             in_fence = !in_fence;
-            push(line_start, content_end, with(MUTED));
+            push(line_start, content_end, with(pal().muted));
         } else if in_fence {
-            push(line_start, content_end, TextFormat { color: CODE, background: CODE_BG, ..base.clone() });
+            push(line_start, content_end, TextFormat { color: pal().code, background: pal().code_bg, ..base.clone() });
         } else if let Some(level) = heading_level(trimmed) {
             let scale = [1.45, 1.3, 1.15, 1.05, 1.0, 1.0][level - 1];
-            let mut fmt = with(HEADING);
+            let mut fmt = with(pal().heading);
             fmt.font_id.size = base.font_id.size * scale;
             push(line_start, content_end, fmt);
         } else if is_rule(trimmed) {
-            push(line_start, content_end, with(MUTED));
+            push(line_start, content_end, with(pal().muted));
         } else {
             let mut pos = line_start + indent;
             push(line_start, pos, base.clone());
             let mut line_fmt = base.clone();
 
             if trimmed.starts_with('>') {
-                push(pos, pos + 1, with(MARKER));
+                push(pos, pos + 1, with(pal().marker));
                 pos += 1;
-                line_fmt = TextFormat { color: MUTED, italics: true, ..base.clone() };
+                line_fmt = TextFormat { color: pal().muted, italics: true, ..base.clone() };
             }
             let rest = &text[pos..content_end];
             if let Some(len) = list_marker(rest) {
-                push(pos, pos + len, with(MARKER));
+                push(pos, pos + len, with(pal().marker));
                 pos += len;
                 let rest = &text[pos..content_end];
                 if ["[ ] ", "[x] ", "[X] "].iter().any(|b| rest.starts_with(b)) {
                     let done = !rest.starts_with("[ ]");
-                    push(pos, pos + 3, with(if done { CODE } else { BOLD }));
+                    push(pos, pos + 3, with(if done { pal().code } else { pal().bold }));
                     pos += 3;
                     if done {
-                        line_fmt.strikethrough = Stroke::new(1.0, MUTED);
-                        line_fmt.color = MUTED;
+                        line_fmt.strikethrough = Stroke::new(1.0, pal().muted);
+                        line_fmt.color = pal().muted;
                     }
                 }
             }
@@ -146,20 +191,20 @@ fn inline(
     while i < s.len() {
         let rest = &s[i..];
         let hit = if rest.starts_with('`') {
-            rest[1..].find('`').map(|e| (e + 2, TextFormat { color: CODE, background: CODE_BG, ..fmt.clone() }))
+            rest[1..].find('`').map(|e| (e + 2, TextFormat { color: pal().code, background: pal().code_bg, ..fmt.clone() }))
         } else if rest.starts_with("**") || rest.starts_with("__") {
             let delim = &rest[..2];
-            rest[2..].find(delim).filter(|&e| e > 0).map(|e| (e + 4, TextFormat { color: BOLD, ..fmt.clone() }))
+            rest[2..].find(delim).filter(|&e| e > 0).map(|e| (e + 4, TextFormat { color: pal().bold, ..fmt.clone() }))
         } else if rest.starts_with("~~") {
             rest[2..].find("~~").filter(|&e| e > 0).map(|e| {
-                (e + 4, TextFormat { color: MUTED, strikethrough: Stroke::new(1.0, MUTED), ..fmt.clone() })
+                (e + 4, TextFormat { color: pal().muted, strikethrough: Stroke::new(1.0, pal().muted), ..fmt.clone() })
             })
         } else if rest.starts_with('*') && !rest[1..].starts_with([' ', '*']) {
-            rest[1..].find('*').filter(|&e| e > 0).map(|e| (e + 2, TextFormat { color: ITALIC, italics: true, ..fmt.clone() }))
+            rest[1..].find('*').filter(|&e| e > 0).map(|e| (e + 2, TextFormat { color: pal().italic, italics: true, ..fmt.clone() }))
         } else if rest.starts_with('[') {
             rest.find("](").and_then(|mid| {
                 rest[mid + 2..].find(')').map(|close| {
-                    (mid + 3 + close, TextFormat { color: LINK, underline: Stroke::new(1.0, LINK), ..fmt.clone() })
+                    (mid + 3 + close, TextFormat { color: pal().link, underline: Stroke::new(1.0, pal().link), ..fmt.clone() })
                 })
             })
         } else {

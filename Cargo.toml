@@ -1,6 +1,6 @@
 [package]
 name = "rustpad"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "A minimal Markdown-only, transparent, dark-themed notepad for Windows"
 repository = "https://github.com/24F1000635/rustpad.md"
