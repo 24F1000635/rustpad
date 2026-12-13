@@ -74,13 +74,14 @@ pub fn layout(
     wrap_width: f32,
     matches: &[Range<usize>],
     current: Option<&Range<usize>>,
+    tex: bool,
 ) -> LayoutJob {
     let base = TextFormat {
         font_id: FontId::monospace(font_size),
         color: pal().text,
         ..Default::default()
     };
-    let spans = highlight(text, &base);
+    let spans = if tex { highlight_tex(text, &base) } else { highlight(text, &base) };
 
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap_width;
@@ -110,6 +111,129 @@ pub fn layout(
         }
     }
     job
+}
+
+/// LaTeX colours: \commands, section titles, \begin/\end, maths and % comments.
+/// Like `highlight`, the ranges cover all of `text`.
+fn highlight_tex(text: &str, base: &TextFormat) -> Vec<(Range<usize>, TextFormat)> {
+    let with = |color: Color32| TextFormat { color, ..base.clone() };
+    let mut out: Vec<(Range<usize>, TextFormat)> = Vec::new();
+    let mut seg = |start: usize, end: usize, fmt: TextFormat| {
+        if start < end {
+            out.push((start..end, fmt));
+        }
+    };
+    let b = text.as_bytes();
+    // Only ASCII positions are ever cut at, so every range is on a char boundary.
+    let group_end = |from: usize| {
+        if b.get(from) != Some(&b'{') {
+            return from;
+        }
+        let mut depth = 0;
+        for (k, &c) in b.iter().enumerate().skip(from) {
+            match c {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return k + 1;
+                    }
+                }
+                b'\n' if b.get(k + 1) == Some(&b'\n') => return k,
+                _ => {}
+            }
+        }
+        b.len()
+    };
+    let (mut i, mut plain) = (0, 0);
+    let mut maths: Option<(&[u8], usize)> = None;
+    while i < b.len() {
+        if let Some((close, start)) = maths {
+            if b[i..].starts_with(close) {
+                i += close.len();
+                seg(start, i, with(pal().code));
+                plain = i;
+                maths = None;
+            } else {
+                i += if b[i] == b'\\' && b.get(i + 1).is_some_and(u8::is_ascii) { 2 } else { 1 };
+            }
+            continue;
+        }
+        match b[i] {
+            b'%' => {
+                seg(plain, i, base.clone());
+                let end = text[i..].find('\n').map_or(b.len(), |n| i + n);
+                seg(i, end, TextFormat { color: pal().muted, italics: true, ..base.clone() });
+                i = end;
+                plain = i;
+            }
+            b'$' => {
+                seg(plain, i, base.clone());
+                let close: &[u8] = if b[i..].starts_with(b"$$") { b"$$" } else { b"$" };
+                maths = Some((close, i));
+                i += close.len();
+            }
+            b'\\' => {
+                seg(plain, i, base.clone());
+                let start = i;
+                match b.get(i + 1) {
+                    Some(b'[') => {
+                        maths = Some((b"\\]", i));
+                        i += 2;
+                        continue;
+                    }
+                    Some(b'(') => {
+                        maths = Some((b"\\)", i));
+                        i += 2;
+                        continue;
+                    }
+                    Some(c) if c.is_ascii_alphabetic() => {
+                        i += 1;
+                        while b.get(i).is_some_and(u8::is_ascii_alphabetic) {
+                            i += 1;
+                        }
+                        if b.get(i) == Some(&b'*') {
+                            i += 1;
+                        }
+                        let name = text[start + 1..i].trim_end_matches('*');
+                        if matches!(name, "part" | "chapter" | "section" | "subsection" | "subsubsection" | "title") {
+                            i = group_end(i);
+                            let mut fmt = with(pal().heading);
+                            fmt.font_id.size = base.font_id.size * if name == "subsubsection" { 1.0 } else { 1.12 };
+                            seg(start, i, fmt);
+                        } else if matches!(name, "begin" | "end") {
+                            i = group_end(i);
+                            seg(start, i, with(pal().marker));
+                        } else {
+                            seg(start, i, with(pal().link));
+                        }
+                    }
+                    // An escaped character like \% or \\ (or a lone \ at the end).
+                    Some(c) if c.is_ascii() => {
+                        i += 2;
+                        seg(start, i, with(pal().link));
+                    }
+                    _ => {
+                        i += 1;
+                        seg(start, i, base.clone());
+                    }
+                }
+                plain = i;
+            }
+            b'{' | b'}' => {
+                seg(plain, i, base.clone());
+                seg(i, i + 1, with(pal().muted));
+                i += 1;
+                plain = i;
+            }
+            _ => i += 1,
+        }
+    }
+    match maths {
+        Some((_, start)) => seg(start, b.len(), with(pal().code)),
+        None => seg(plain, b.len(), base.clone()),
+    }
+    out
 }
 
 /// Split `text` into contiguous, styled byte ranges covering all of it.
@@ -306,11 +430,18 @@ mod tests {
             "# Head\n\n**b** *i* `c` ~~s~~ [l](u)\n> q\n- [x] done\n1. n\n---\n```\ncode\n```\n",
             "unclosed **bold and `code and [link\n* * *\n- \n",
             "ünïcödé **bøld** 日本語 `кот`\r\n",
+            "\\section{Intro} % note\n\\textbf{b} $x^2$ $$y$$ \\[z\\] \\(w\\) \\% \\\\\n\\begin{itemize}\\item é\\end{itemize}",
+            "unclosed $maths \\é {{{ \\section{never closed",
+            "\\",
+            "$",
+            "%",
         ];
         for s in samples {
             let hits = find_all(s, "o", false);
-            let job = layout(s, 15.0, 400.0, &hits, hits.first());
-            assert_eq!(job.text, s);
+            for tex in [false, true] {
+                let job = layout(s, 15.0, 400.0, &hits, hits.first(), tex);
+                assert_eq!(job.text, s);
+            }
         }
     }
 

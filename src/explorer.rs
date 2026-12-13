@@ -1,4 +1,4 @@
-//! VS Code–style folder sidebar: a tree of sub-folders and .md files.
+//! VS Code–style folder sidebar: a tree of sub-folders and .md/.tex files.
 //! The sidebar only reports what the user clicked (an [`Action`]);
 //! main.rs carries it out, so file handling stays in one place.
 
@@ -30,11 +30,7 @@ pub struct Explorer {
     cache: HashMap<PathBuf, Vec<Entry>>,
 }
 
-pub fn is_markdown(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"))
-}
-
-/// Sub-folders and .md files of `dir`, folders first, sorted by name.
+/// Sub-folders and .md / .tex files of `dir`, folders first, sorted by name.
 /// Hidden (dot) entries are skipped.
 fn read_dir(dir: &Path) -> Vec<Entry> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
@@ -44,7 +40,7 @@ fn read_dir(dir: &Path) -> Vec<Entry> {
             let path = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
             let is_dir = e.file_type().ok()?.is_dir();
-            (!name.starts_with('.') && (is_dir || is_markdown(&path))).then_some(Entry { path, name, is_dir })
+            (!name.starts_with('.') && (is_dir || crate::formats::is_supported(&path))).then_some(Entry { path, name, is_dir })
         })
         .collect();
     entries.sort_by_key(|e| (!e.is_dir, e.name.to_lowercase()));
@@ -95,7 +91,7 @@ impl Explorer {
             ui.strong(title.to_uppercase()).on_hover_text(root.display().to_string());
         });
         ui.horizontal(|ui| {
-            if ui.small_button("+ File").on_hover_text("New Markdown file").clicked() {
+            if ui.small_button("+ File").on_hover_text("New .md or .tex file").clicked() {
                 action = Some(Action::NewFile(root.clone()));
             }
             if ui.small_button("+ Folder").on_hover_text("New folder").clicked() {
@@ -109,7 +105,7 @@ impl Explorer {
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.entries(&root).is_empty() {
-                ui.weak("No .md files here yet.\nUse + File to create one.");
+                ui.weak("No .md or .tex files here yet.\nUse + File to create one.");
             }
             self.tree(ui, &root, 0, current, &mut action);
             // Right-click on empty space below the tree.

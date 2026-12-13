@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod explorer;
+mod formats;
 mod icon;
 mod markdown;
 mod math;
@@ -11,7 +12,8 @@ mod settings;
 use eframe::egui;
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
-use explorer::{Explorer, is_markdown};
+use explorer::Explorer;
+use formats::{Format, is_supported};
 use settings::{DEFAULT_FONT_SIZE, Settings, View};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -138,6 +140,8 @@ struct Rustpad {
     was_focused: bool,
     /// Parsed state for the rendered preview.
     md_cache: egui_commonmark::CommonMarkCache,
+    /// A .tex file's preview: (hash of the source, the Markdown made from it).
+    tex_md: (u64, String),
     /// Byte offset the editor should scroll to on its next frame.
     scroll_to: Option<usize>,
     /// Focus the editor when it's next drawn. (Focusing a widget that isn't
@@ -156,13 +160,16 @@ fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Append ".md" unless the name already ends with it.
+/// Append ".md" unless the name already ends with .md or .tex.
 fn with_md(name: &str) -> String {
-    if name.to_lowercase().ends_with(".md") { name.to_owned() } else { format!("{name}.md") }
+    if is_supported(Path::new(name)) { name.to_owned() } else { format!("{name}.md") }
 }
 
 fn md_dialog() -> rfd::FileDialog {
-    rfd::FileDialog::new().add_filter("Markdown files", &["md"])
+    rfd::FileDialog::new()
+        .add_filter("Markdown and LaTeX", &formats::EXTENSIONS)
+        .add_filter("Markdown", &["md", "markdown"])
+        .add_filter("LaTeX", &["tex"])
 }
 
 fn char_to_byte(s: &str, char_idx: usize) -> usize {
@@ -196,6 +203,7 @@ impl Rustpad {
             prompt: None,
             was_focused: true,
             md_cache: Default::default(),
+            tex_md: Default::default(),
             scroll_to: None,
             focus_editor: false,
         }
@@ -207,6 +215,10 @@ impl Rustpad {
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Untitled.md".to_owned())
+    }
+
+    fn format(&self) -> Format {
+        Format::of(self.path.as_deref())
     }
 
     fn refresh_stats(&mut self) {
@@ -225,9 +237,9 @@ impl Rustpad {
     // ---------- files ----------
 
     fn load(&mut self, path: PathBuf) {
-        if !is_markdown(&path) {
+        if !is_supported(&path) {
             self.error = Some(format!(
-                "rustpad only opens Markdown (.md) files.\n{} is not one.",
+                "rustpad only opens Markdown (.md) and LaTeX (.tex) files.\n{} is not one.",
                 path.display()
             ));
             return;
@@ -257,10 +269,10 @@ impl Rustpad {
     fn save_as(&mut self) -> bool {
         match md_dialog().set_file_name(self.file_name()).save_file() {
             Some(mut path) => {
-                // Whatever name was typed, the file is saved as .md.
-                if !is_markdown(&path) {
+                // No .md/.tex typed: keep the current file's kind.
+                if !is_supported(&path) {
                     let mut name = path.file_name().unwrap_or_default().to_os_string();
-                    name.push(".md");
+                    name.push(format!(".{}", self.format().extension()));
                     path.set_file_name(name);
                 }
                 self.write_to(path)
@@ -345,8 +357,8 @@ impl Rustpad {
         }
     }
 
-    /// Wrap the selection in Markdown markers, e.g. `**` for bold.
-    fn wrap_selection(&mut self, ctx: &egui::Context, before: &str, after: &str, now: f64) {
+    /// Wrap the selection in markers, e.g. `**` for bold (or `\textbf{` `}` in .tex).
+    fn wrap_selection(&mut self, ctx: &egui::Context, (before, after): (&str, &str), now: f64) {
         self.leave_preview();
         let end_of_text = self.text.chars().count();
         let sel = self.selection(ctx).unwrap_or(end_of_text..end_of_text);
@@ -499,13 +511,13 @@ impl Rustpad {
             self.open_find(ctx, true);
         }
         if pressed(ctrl, Key::B) {
-            self.wrap_selection(ctx, "**", "**", now);
+            self.wrap_selection(ctx, self.format().bold(), now);
         }
         if pressed(ctrl, Key::I) {
-            self.wrap_selection(ctx, "*", "*", now);
+            self.wrap_selection(ctx, self.format().italic(), now);
         }
         if pressed(ctrl, Key::K) {
-            self.wrap_selection(ctx, "[", "](https://)", now);
+            self.wrap_selection(ctx, self.format().link(), now);
         }
         if pressed(ctrl, Key::T) {
             self.set_always_on_top(ctx, !self.s.always_on_top);
@@ -574,13 +586,13 @@ impl Rustpad {
                 }
                 ui.separator();
                 if item(ui, "Bold", "Ctrl+B") {
-                    self.wrap_selection(ctx, "**", "**", now);
+                    self.wrap_selection(ctx, self.format().bold(), now);
                 }
                 if item(ui, "Italic", "Ctrl+I") {
-                    self.wrap_selection(ctx, "*", "*", now);
+                    self.wrap_selection(ctx, self.format().italic(), now);
                 }
                 if item(ui, "Link", "Ctrl+K") {
-                    self.wrap_selection(ctx, "[", "](https://)", now);
+                    self.wrap_selection(ctx, self.format().link(), now);
                 }
             });
             ui.menu_button("View", |ui| {
@@ -695,6 +707,10 @@ impl Rustpad {
                 ui.separator();
                 ui.label("On top");
             }
+            if self.format() == Format::Tex {
+                ui.separator();
+                ui.label("LaTeX");
+            }
             if self.s.view != View::Edit {
                 ui.separator();
                 ui.label("Preview");
@@ -718,6 +734,7 @@ impl Rustpad {
         let query = self.find.query.clone();
         let match_case = self.find.match_case;
         let current = self.find.current.clone();
+        let tex = self.format() == Format::Tex;
 
         let scroll = if wrap { egui::ScrollArea::vertical() } else { egui::ScrollArea::both() };
         scroll.auto_shrink([false, false]).show(ui, |ui| {
@@ -727,7 +744,7 @@ impl Rustpad {
                 let matches = if find_open { markdown::find_all(text, &query, match_case) } else { Vec::new() };
                 let current = current.as_ref().filter(|c| matches.contains(*c));
                 let width = if wrap { wrap_width } else { f32::INFINITY };
-                let job = markdown::layout(text, font_size, width, &matches, current);
+                let job = markdown::layout(text, font_size, width, &matches, current, tex);
                 ui.ctx().fonts_mut(|f| f.layout_job(job))
             };
             if std::mem::take(&mut self.focus_editor) {
@@ -771,6 +788,22 @@ impl Rustpad {
     fn preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, now: f64) {
         let dir = self.base_dir();
         let zoom = self.s.font_size / DEFAULT_FONT_SIZE;
+        if self.format() == Format::Tex {
+            // Preview the Markdown made from the .tex, re-made when it changes.
+            let hash = egui::util::hash(&self.text);
+            if self.tex_md.0 != hash || self.tex_md.1.is_empty() {
+                self.tex_md = (hash, formats::tex_to_md(&self.text));
+            }
+            let out = preview::show(ui, &mut self.md_cache, &mut self.tex_md.1, dir.as_deref(), zoom);
+            for url in out.links {
+                self.follow_link(&url, dir.as_deref(), ctx);
+            }
+            if let Some(line) = out.clicked_line {
+                let line = formats::source_line(&self.text, &self.tex_md.1, line);
+                self.go_to_line(ctx, line);
+            }
+            return;
+        }
         let out = preview::show(ui, &mut self.md_cache, &mut self.text, dir.as_deref(), zoom);
         if out.changed {
             // A task-list box was ticked.
@@ -923,7 +956,7 @@ impl Rustpad {
     fn name_prompt(&mut self, ctx: &egui::Context) {
         let Some(mut p) = self.prompt.take() else { return };
         let title = match p.kind {
-            PromptKind::NewFile => "New Markdown file",
+            PromptKind::NewFile => "New file",
             PromptKind::NewFolder => "New folder",
             PromptKind::Rename => "Rename",
         };
@@ -939,7 +972,7 @@ impl Rustpad {
                     ui.weak(format!("in {}", dir.display()));
                 }
                 let edit = ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(280.0).hint_text(
-                    if p.kind == PromptKind::NewFolder { "folder name" } else { "name (.md is added for you)" },
+                    if p.kind == PromptKind::NewFolder { "folder name" } else { "name (.md is added unless you type .tex)" },
                 ));
                 if std::mem::take(&mut p.focus) {
                     edit.request_focus();

@@ -1,6 +1,6 @@
 # rustpad.md
 
-my own notepad for windows, made in rust. it only does markdown (.md) files, it's dark (or light if you want) and the window is see-through so i can keep notes on top of a video or docs or whatever i'm working on.
+my own notepad for windows, made in rust. it does markdown (.md) and latex (.tex) files, it's dark (or light if you want) and the window is see-through so i can keep notes on top of a video or docs or whatever i'm working on.
 
 it's one small `.exe` (around 7 MB). no installer, nothing else to install.
 
@@ -27,15 +27,16 @@ or do it by hand:
 
 windows might say "Windows protected your PC" because the exe isn't signed. click **More info → Run anyway**.
 
-if you want .md files to open in rustpad by default: right-click any .md file → Open with → Choose another app → More apps → Look for another app on this PC → pick `rustpad.exe` → tick Always.
+if you want .md (or .tex) files to open in rustpad by default: right-click one → Open with → Choose another app → More apps → Look for another app on this PC → pick `rustpad.exe` → tick Always.
 
 ## what it can do
 
 - **preview like github** - `Ctrl+Shift+V` shows the file rendered (tables, task lists, code blocks, `> [!NOTE]` alerts, footnotes, local images). `Ctrl+\` puts the editor and preview side by side. you can tick `- [ ]` boxes right in the preview, and clicking a link to another .md file opens it in rustpad. click any line in the preview and it jumps to that line in the editor (highlighted) so you don't have to go looking for it
 - **latex math** in the preview - `$E = mc^2$` inline or `$$ ... $$` on its own line. fractions, roots, powers and subscripts, sums / integrals / limits, greek letters, ℝ ℕ etc, vectors and most common symbols. it uses the cambria math font that's already on windows so it doesn't make the exe bigger. it's not all of latex though, stuff like matrices and `\begin{...}` blocks just show up as the raw text
+- **.tex files too** - open any .tex and the preview shows it like a document: title, sections, bold / italic, lists, tables, verbatim code, links and all the maths (`$...$`, `\[...\]`, `align`). the editor colours commands, maths and `%` comments. Ctrl+B / I / K put in `\textbf{}`, `\emph{}` and `\href{}`. it's a preview for notes and homework, not a full latex compiler, so custom macros and fancy packages won't show up right. for the real pdf you still need something like pdflatex
 - **light mode** - View → Light mode. dark is still the default
 - **folders like vs code** - open a folder (`Ctrl+Shift+O` or just drop it on the window) and your notes show up in a sidebar. **+ File** / **+ Folder** to make new ones, right-click for rename or show in file explorer. `Ctrl+Shift+E` hides the sidebar
-- **markdown highlighting** while you type - headings, bold, italic, code, links, quotes, lists, checkboxes
+- **highlighting** while you type - headings, bold, italic, code, links, quotes, lists, checkboxes
 - **transparent window** - change it in View → Background opacity
 - **always on top** - `Ctrl+T`
 - **focus mode** - `F11` hides everything except the text, `Esc` to get out

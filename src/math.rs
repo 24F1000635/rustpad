@@ -214,6 +214,11 @@ impl Parser {
             if end == End::Right && self.at_command("right") {
                 break;
             }
+            // ^ or _ with nothing before it (m$^2$, {}^{14}C): an empty base.
+            if matches!(c, '^' | '_') {
+                out.push(self.scripts(Node::Group(Vec::new()), depth));
+                continue;
+            }
             let Some(atom) = self.atom(depth) else { continue };
             let atom = self.scripts(atom, depth);
             out.push(atom);
@@ -1034,6 +1039,15 @@ mod tests {
         ] {
             let nodes = parse(tex);
             assert_eq!(raw_count(&nodes), 0, "{tex} left raw parts: {nodes:?}");
+        }
+    }
+
+    #[test]
+    fn scripts_without_a_base_are_still_raised() {
+        for tex in ["^2", "_i", "{}^{14}C", "^2_3"] {
+            let nodes = parse(tex);
+            assert!(matches!(nodes.first(), Some(Node::Scripts { .. })), "{tex}: {nodes:?}");
+            assert_eq!(raw_count(&nodes), 0, "{tex}");
         }
     }
 
