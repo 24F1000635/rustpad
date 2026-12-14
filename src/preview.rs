@@ -296,7 +296,7 @@ pub fn resolve_link(url: &str, base_dir: Option<&Path>) -> LinkTarget {
 
     if !path.exists() {
         LinkTarget::Missing(path)
-    } else if path.is_file() && crate::formats::is_supported(&path) {
+    } else if path.is_file() && crate::formats::is_document(&path) {
         LinkTarget::Markdown(path)
     } else {
         LinkTarget::Other(path)

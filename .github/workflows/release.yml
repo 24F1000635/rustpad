@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag like v0.2.0 to build rustpad.exe and publish it as a GitHub Release.
+# Push a tag like v0.2.0 to build rustpad.exe (any text file) and
+# rustpad-md.exe (Markdown only) and publish them as a GitHub Release.
 on:
   push:
     tags: ["v*"]
@@ -14,18 +15,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # One command per step, so any failure stops the release.
       - name: Test
         run: cargo test --release
 
-      - name: Build
+      - name: Test (Markdown only)
+        run: cargo test --release --features md-only
+
+      - name: Build rustpad-md.exe (Markdown only)
+        run: cargo build --release --features md-only
+
+      - name: Keep rustpad-md.exe
+        shell: pwsh
+        run: Copy-Item target/release/rustpad.exe rustpad-md.exe
+
+      - name: Build rustpad.exe (any text file)
         run: cargo build --release
+
+      - name: Keep rustpad.exe
+        shell: pwsh
+        run: Copy-Item target/release/rustpad.exe rustpad.exe
 
       - name: Publish release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          Copy-Item target/release/rustpad.exe rustpad.exe
-          gh release create $env:GITHUB_REF_NAME rustpad.exe `
+          gh release create $env:GITHUB_REF_NAME rustpad.exe rustpad-md.exe `
             --title "rustpad $env:GITHUB_REF_NAME" `
             --notes-file .github/release-notes.md

@@ -1,4 +1,4 @@
-//! VS Code–style folder sidebar: a tree of sub-folders and .md/.tex files.
+//! VS Code–style folder sidebar: a tree of sub-folders and the files rustpad can open.
 //! The sidebar only reports what the user clicked (an [`Action`]);
 //! main.rs carries it out, so file handling stays in one place.
 
@@ -30,7 +30,7 @@ pub struct Explorer {
     cache: HashMap<PathBuf, Vec<Entry>>,
 }
 
-/// Sub-folders and .md / .tex files of `dir`, folders first, sorted by name.
+/// Sub-folders and files rustpad can open in `dir`, folders first, sorted by name.
 /// Hidden (dot) entries are skipped.
 fn read_dir(dir: &Path) -> Vec<Entry> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
@@ -91,7 +91,7 @@ impl Explorer {
             ui.strong(title.to_uppercase()).on_hover_text(root.display().to_string());
         });
         ui.horizontal(|ui| {
-            if ui.small_button("+ File").on_hover_text("New .md or .tex file").clicked() {
+            if ui.small_button("+ File").on_hover_text("New file (.md if you don't type an extension)").clicked() {
                 action = Some(Action::NewFile(root.clone()));
             }
             if ui.small_button("+ Folder").on_hover_text("New folder").clicked() {
@@ -105,7 +105,7 @@ impl Explorer {
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.entries(&root).is_empty() {
-                ui.weak("No .md or .tex files here yet.\nUse + File to create one.");
+                ui.weak(if crate::formats::MD_ONLY { "No .md files here yet.\nUse + File to create one." } else { "No files here yet.\nUse + File to create one." });
             }
             self.tree(ui, &root, 0, current, &mut action);
             // Right-click on empty space below the tree.

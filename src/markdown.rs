@@ -74,14 +74,19 @@ pub fn layout(
     wrap_width: f32,
     matches: &[Range<usize>],
     current: Option<&Range<usize>>,
-    tex: bool,
+    format: crate::formats::Format,
 ) -> LayoutJob {
     let base = TextFormat {
         font_id: FontId::monospace(font_size),
         color: pal().text,
         ..Default::default()
     };
-    let spans = if tex { highlight_tex(text, &base) } else { highlight(text, &base) };
+    use crate::formats::Format;
+    let spans = match format {
+        Format::Markdown => highlight(text, &base),
+        Format::Tex => highlight_tex(text, &base),
+        Format::Plain => vec![(0..text.len(), base.clone())],
+    };
 
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap_width;
@@ -438,8 +443,9 @@ mod tests {
         ];
         for s in samples {
             let hits = find_all(s, "o", false);
-            for tex in [false, true] {
-                let job = layout(s, 15.0, 400.0, &hits, hits.first(), tex);
+            use crate::formats::Format;
+            for format in [Format::Markdown, Format::Tex, Format::Plain] {
+                let job = layout(s, 15.0, 400.0, &hits, hits.first(), format);
                 assert_eq!(job.text, s);
             }
         }

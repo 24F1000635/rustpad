@@ -13,7 +13,7 @@ use eframe::egui;
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use explorer::Explorer;
-use formats::{Format, is_supported};
+use formats::{Encoding, Format, MD_ONLY, is_supported};
 use settings::{DEFAULT_FONT_SIZE, Settings, View};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -121,6 +121,8 @@ struct Find {
 struct Rustpad {
     text: String,
     path: Option<PathBuf>,
+    /// How the open file is stored on disk, kept when saving.
+    encoding: Encoding,
     dirty: bool,
     s: Settings,
     saved_settings: Settings,
@@ -160,16 +162,28 @@ fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Append ".md" unless the name already ends with .md or .tex.
+/// Append ".md" to a name with no extension (in rustpad-md, to anything
+/// that isn't .md).
 fn with_md(name: &str) -> String {
-    if is_supported(Path::new(name)) { name.to_owned() } else { format!("{name}.md") }
+    let has_ext = Path::new(name).extension().is_some();
+    if (has_ext && !MD_ONLY) || (MD_ONLY && is_supported(Path::new(name))) {
+        name.to_owned()
+    } else {
+        format!("{name}.md")
+    }
 }
 
 fn md_dialog() -> rfd::FileDialog {
-    rfd::FileDialog::new()
-        .add_filter("Markdown and LaTeX", &formats::EXTENSIONS)
-        .add_filter("Markdown", &["md", "markdown"])
-        .add_filter("LaTeX", &["tex"])
+    let dialog = rfd::FileDialog::new().add_filter("Markdown", &["md", "markdown"]);
+    if MD_ONLY {
+        dialog
+    } else {
+        rfd::FileDialog::new()
+            .add_filter("All files", &["*"])
+            .add_filter("Markdown", &["md", "markdown"])
+            .add_filter("LaTeX", &["tex"])
+            .add_filter("Text", &["txt"])
+    }
 }
 
 fn char_to_byte(s: &str, char_idx: usize) -> usize {
@@ -185,6 +199,7 @@ impl Rustpad {
         Self {
             text: String::new(),
             path: None,
+            encoding: Encoding::default(),
             dirty: false,
             saved_settings: s.clone(),
             s,
@@ -221,6 +236,12 @@ impl Rustpad {
         Format::of(self.path.as_deref())
     }
 
+    /// The view to draw: plain text files have no preview, so always the
+    /// editor (the setting is kept for the next .md file).
+    fn view(&self) -> View {
+        if self.format().has_preview() { self.s.view } else { View::Edit }
+    }
+
     fn refresh_stats(&mut self) {
         self.words = self.text.split_whitespace().count();
         self.chars = self.text.chars().count();
@@ -238,15 +259,24 @@ impl Rustpad {
 
     fn load(&mut self, path: PathBuf) {
         if !is_supported(&path) {
-            self.error = Some(format!(
-                "rustpad only opens Markdown (.md) and LaTeX (.tex) files.\n{} is not one.",
-                path.display()
-            ));
+            self.error = Some(if MD_ONLY {
+                format!("rustpad-md only opens Markdown (.md) files.\n{} is not one.\n\nThe full rustpad.exe opens any text file.", path.display())
+            } else {
+                format!("{} isn't a text file, so rustpad can't open it.", path.display())
+            });
             return;
         }
         match std::fs::read(&path) {
             Ok(bytes) => {
-                self.text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+                let (text, encoding) = match formats::decode(&bytes) {
+                    Ok(decoded) => decoded,
+                    Err(why) => {
+                        self.error = Some(format!("Can't open {}:\n{why}.", path.display()));
+                        return;
+                    }
+                };
+                self.text = text;
+                self.encoding = encoding;
                 self.s.last_file = Some(path.clone());
                 self.path = Some(path);
                 self.dirty = false;
@@ -269,8 +299,8 @@ impl Rustpad {
     fn save_as(&mut self) -> bool {
         match md_dialog().set_file_name(self.file_name()).save_file() {
             Some(mut path) => {
-                // No .md/.tex typed: keep the current file's kind.
-                if !is_supported(&path) {
+                // No extension typed (or, in rustpad-md, not .md): keep the current file's kind.
+                if path.extension().is_none() || (MD_ONLY && !is_supported(&path)) {
                     let mut name = path.file_name().unwrap_or_default().to_os_string();
                     name.push(format!(".{}", self.format().extension()));
                     path.set_file_name(name);
@@ -283,8 +313,8 @@ impl Rustpad {
 
     fn write_to(&mut self, path: PathBuf) -> bool {
         self.last_edit = None;
-        // Save with Windows line endings, like classic Notepad.
-        match std::fs::write(&path, self.text.replace('\n', "\r\n")) {
+        // Same encoding and line endings as the file had (new files: UTF-8, CRLF).
+        match std::fs::write(&path, formats::encode(&self.text, self.encoding)) {
             Ok(()) => {
                 self.s.last_file = Some(path.clone());
                 self.path = Some(path);
@@ -358,7 +388,9 @@ impl Rustpad {
     }
 
     /// Wrap the selection in markers, e.g. `**` for bold (or `\textbf{` `}` in .tex).
-    fn wrap_selection(&mut self, ctx: &egui::Context, (before, after): (&str, &str), now: f64) {
+    fn wrap_selection(&mut self, ctx: &egui::Context, markers: Option<(&str, &str)>, now: f64) {
+        // Plain text files have no bold or links.
+        let Some((before, after)) = markers else { return };
         self.leave_preview();
         let end_of_text = self.text.chars().count();
         let sel = self.selection(ctx).unwrap_or(end_of_text..end_of_text);
@@ -493,11 +525,11 @@ impl Rustpad {
         if pressed(ctrl_shift, Key::E) {
             self.s.show_sidebar = !self.s.show_sidebar;
         }
-        if pressed(ctrl_shift, Key::V) {
+        if pressed(ctrl_shift, Key::V) && self.format().has_preview() {
             let view = if self.s.view == View::Preview { View::Edit } else { View::Preview };
             self.set_view(view);
         }
-        if pressed(ctrl, Key::Backslash) {
+        if pressed(ctrl, Key::Backslash) && self.format().has_preview() {
             let view = if self.s.view == View::Split { View::Edit } else { View::Split };
             self.set_view(view);
         }
@@ -614,8 +646,10 @@ impl Rustpad {
                     (View::Preview, "Preview", "Ctrl+Shift+V"),
                     (View::Split, "Editor + Preview", "Ctrl+\\"),
                 ] {
-                    let button = egui::Button::selectable(self.s.view == view, label).shortcut_text(keys);
-                    if ui.add(button).clicked() {
+                    let button = egui::Button::selectable(self.view() == view, label).shortcut_text(keys);
+                    let enabled = view == View::Edit || self.format().has_preview();
+                    let response = ui.add_enabled(enabled, button).on_disabled_hover_text("Preview is for .md and .tex files");
+                    if response.clicked() {
                         self.set_view(view);
                     }
                 }
@@ -707,11 +741,15 @@ impl Rustpad {
                 ui.separator();
                 ui.label("On top");
             }
-            if self.format() == Format::Tex {
+            if self.format() != Format::Markdown {
                 ui.separator();
-                ui.label("LaTeX");
+                ui.label(self.format().label());
             }
-            if self.s.view != View::Edit {
+            if self.encoding != Encoding::default() {
+                ui.separator();
+                ui.label(self.encoding.label()).on_hover_text("Kept as it was when you save");
+            }
+            if self.view() != View::Edit {
                 ui.separator();
                 ui.label("Preview");
             }
@@ -734,7 +772,7 @@ impl Rustpad {
         let query = self.find.query.clone();
         let match_case = self.find.match_case;
         let current = self.find.current.clone();
-        let tex = self.format() == Format::Tex;
+        let format = self.format();
 
         let scroll = if wrap { egui::ScrollArea::vertical() } else { egui::ScrollArea::both() };
         scroll.auto_shrink([false, false]).show(ui, |ui| {
@@ -744,7 +782,7 @@ impl Rustpad {
                 let matches = if find_open { markdown::find_all(text, &query, match_case) } else { Vec::new() };
                 let current = current.as_ref().filter(|c| matches.contains(*c));
                 let width = if wrap { wrap_width } else { f32::INFINITY };
-                let job = markdown::layout(text, font_size, width, &matches, current, tex);
+                let job = markdown::layout(text, font_size, width, &matches, current, format);
                 ui.ctx().fonts_mut(|f| f.layout_job(job))
             };
             if std::mem::take(&mut self.focus_editor) {
@@ -972,7 +1010,7 @@ impl Rustpad {
                     ui.weak(format!("in {}", dir.display()));
                 }
                 let edit = ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(280.0).hint_text(
-                    if p.kind == PromptKind::NewFolder { "folder name" } else { "name (.md is added unless you type .tex)" },
+                    if p.kind == PromptKind::NewFolder { "folder name" } else { "name (.md is added if there's no extension)" },
                 ));
                 if std::mem::take(&mut p.focus) {
                     edit.request_focus();
@@ -1123,7 +1161,7 @@ impl eframe::App for Rustpad {
                 self.sidebar_action(action, ctx);
             }
         }
-        match self.s.view {
+        match self.view() {
             View::Edit => {
                 egui::CentralPanel::default().frame(text_frame).show(ui, |ui| self.editor(ui, now));
             }

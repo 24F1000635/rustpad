@@ -1,9 +1,13 @@
 [package]
 name = "rustpad"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 description = "A minimal Markdown-only, transparent, dark-themed notepad for Windows"
 repository = "https://github.com/24F1000635/rustpad.md"
+
+[features]
+# Build rustpad-md.exe: opens only Markdown files.
+md-only = []
 
 [dependencies]
 # Only what a Windows notepad needs: OpenGL renderer (lighter and more

@@ -1,67 +1,201 @@
-//! The file types rustpad edits (.md and .tex), and turning .tex into
-//! Markdown so the same preview can show it. The converter is a small
-//! hand-written scanner (no dependencies): it covers what notes and
-//! homework use, and passes anything else through as text.
+//! The file types rustpad edits, reading and writing text files without
+//! changing their encoding or line endings, and turning .tex into Markdown
+//! so the same preview can show it. The converter is a small hand-written
+//! scanner (no dependencies): it covers what notes and homework use, and
+//! passes anything else through as text.
+//!
+//! The normal build opens any text file. Built with `--features md-only`
+//! (released as rustpad-md.exe) it opens only Markdown.
 
 use std::path::Path;
+
+/// True in the Markdown-only build.
+pub const MD_ONLY: bool = cfg!(feature = "md-only");
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Format {
     Markdown,
     Tex,
+    /// Any other text file: no highlighting, no preview.
+    Plain,
 }
 
 impl Format {
     /// The format of `path` by extension; new, unnamed files are Markdown.
     pub fn of(path: Option<&Path>) -> Format {
-        let ext = path
-            .and_then(|p| p.extension())
-            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        match ext.as_str() {
+        let Some(path) = path else { return Format::Markdown };
+        if MD_ONLY {
+            return Format::Markdown;
+        }
+        match extension(path).as_str() {
+            "md" | "markdown" => Format::Markdown,
             "tex" => Format::Tex,
-            _ => Format::Markdown,
+            _ => Format::Plain,
         }
     }
 
+    /// Extension given to a file saved without one.
     pub fn extension(self) -> &'static str {
         match self {
             Format::Markdown => "md",
             Format::Tex => "tex",
+            Format::Plain => "txt",
         }
     }
 
-    /// What to put around a selection for bold, italic and a link.
-    pub fn bold(self) -> (&'static str, &'static str) {
+    pub fn has_preview(self) -> bool {
+        self != Format::Plain
+    }
+
+    /// What to put around a selection for bold, italic and a link
+    /// (nothing in plain text files).
+    pub fn bold(self) -> Option<(&'static str, &'static str)> {
         match self {
-            Format::Markdown => ("**", "**"),
-            Format::Tex => ("\\textbf{", "}"),
+            Format::Markdown => Some(("**", "**")),
+            Format::Tex => Some(("\\textbf{", "}")),
+            Format::Plain => None,
         }
     }
 
-    pub fn italic(self) -> (&'static str, &'static str) {
+    pub fn italic(self) -> Option<(&'static str, &'static str)> {
         match self {
-            Format::Markdown => ("*", "*"),
-            Format::Tex => ("\\emph{", "}"),
+            Format::Markdown => Some(("*", "*")),
+            Format::Tex => Some(("\\emph{", "}")),
+            Format::Plain => None,
         }
     }
 
-    pub fn link(self) -> (&'static str, &'static str) {
+    pub fn link(self) -> Option<(&'static str, &'static str)> {
         match self {
-            Format::Markdown => ("[", "](https://)"),
-            Format::Tex => ("\\href{https://}{", "}"),
+            Format::Markdown => Some(("[", "](https://)")),
+            Format::Tex => Some(("\\href{https://}{", "}")),
+            Format::Plain => None,
+        }
+    }
+
+    /// Shown in the status bar.
+    pub fn label(self) -> &'static str {
+        match self {
+            Format::Markdown => "Markdown",
+            Format::Tex => "LaTeX",
+            Format::Plain => "Text",
         }
     }
 }
 
-/// Extensions rustpad opens and saves.
-pub const EXTENSIONS: [&str; 3] = ["md", "markdown", "tex"];
+fn extension(path: &Path) -> String {
+    path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
+}
 
-/// Can rustpad open this file?
+/// Files that are never text, kept out of the sidebar. Anything else is
+/// tried, and refused on opening if it turns out not to be text.
+const BINARY: &[&str] = &[
+    "exe", "dll", "sys", "msi", "bin", "obj", "o", "a", "lib", "so", "dylib", "pdb", "class", "jar", "pyc", "wasm",
+    "png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "tif", "tiff", "psd", "heic", "avif", "mp3", "wav", "flac",
+    "ogg", "m4a", "mp4", "mkv", "avi", "mov", "webm", "zip", "7z", "rar", "gz", "tgz", "xz", "bz2", "tar", "iso",
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "ttf", "otf", "ttc", "woff", "woff2",
+    "db", "sqlite", "lnk", "dat", "pak",
+];
+
+/// Can rustpad open this file? (By name only; the contents are checked
+/// when it is read.)
 pub fn is_supported(path: &Path) -> bool {
-    path.extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .is_some_and(|e| EXTENSIONS.contains(&e.as_str()))
+    let ext = extension(path);
+    if MD_ONLY {
+        matches!(ext.as_str(), "md" | "markdown")
+    } else {
+        !BINARY.contains(&ext.as_str())
+    }
+}
+
+/// Does `path` render in the preview (so a link to it opens in rustpad)?
+pub fn is_document(path: &Path) -> bool {
+    is_supported(path) && Format::of(Some(path)).has_preview()
+}
+
+/// How a file's text is stored on disk, so it is saved back the same way.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Encoding {
+    pub kind: Kind,
+    /// Lines end in \r\n (else \n).
+    pub crlf: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Utf8,
+    Utf8Bom,
+    Utf16Le,
+    Utf16Be,
+}
+
+impl Default for Encoding {
+    /// New files: UTF-8 with Windows line endings, like classic Notepad.
+    fn default() -> Self {
+        Encoding { kind: Kind::Utf8, crlf: true }
+    }
+}
+
+impl Encoding {
+    /// Shown in the status bar.
+    pub fn label(self) -> String {
+        let kind = match self.kind {
+            Kind::Utf8 => "UTF-8",
+            Kind::Utf8Bom => "UTF-8 BOM",
+            Kind::Utf16Le => "UTF-16 LE",
+            Kind::Utf16Be => "UTF-16 BE",
+        };
+        format!("{kind}  {}", if self.crlf { "CRLF" } else { "LF" })
+    }
+}
+
+/// Files bigger than this aren't opened (the editor would crawl).
+pub const MAX_SIZE: usize = 64 * 1024 * 1024;
+
+/// The text of a file (with \n line endings) and how it was stored, or why
+/// it can't be edited as text.
+pub fn decode(bytes: &[u8]) -> Result<(String, Encoding), String> {
+    if bytes.len() > MAX_SIZE {
+        return Err("it's too big (over 64 MB)".into());
+    }
+    let utf16 = |rest: &[u8], le: bool| -> Result<String, String> {
+        let units = rest.chunks(2).map(|c| {
+            let pair = [c[0], *c.get(1).unwrap_or(&0)];
+            if le { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) }
+        });
+        char::decode_utf16(units).collect::<Result<String, _>>().map_err(|_| "it isn't valid UTF-16 text".to_string())
+    };
+    let (text, kind) = if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        (utf16(rest, true)?, Kind::Utf16Le)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        (utf16(rest, false)?, Kind::Utf16Be)
+    } else {
+        let (rest, kind) = match bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+            Some(rest) => (rest, Kind::Utf8Bom),
+            None => (bytes, Kind::Utf8),
+        };
+        let text = std::str::from_utf8(rest).map_err(|_| {
+            "it doesn't look like a text file (or it isn't saved as UTF-8)".to_string()
+        })?;
+        (text.to_owned(), kind)
+    };
+    if text.contains('\0') {
+        return Err("it doesn't look like a text file".into());
+    }
+    // Files with no line breaks get the default ending.
+    let crlf = text.contains("\r\n") || !text.contains('\n');
+    Ok((text.replace("\r\n", "\n"), Encoding { kind, crlf }))
+}
+
+/// `text` (with \n line endings) as bytes in `enc`.
+pub fn encode(text: &str, enc: Encoding) -> Vec<u8> {
+    let text = if enc.crlf { text.replace('\n', "\r\n") } else { text.to_owned() };
+    match enc.kind {
+        Kind::Utf8 => text.into_bytes(),
+        Kind::Utf8Bom => [&[0xEF, 0xBB, 0xBF][..], text.as_bytes()].concat(),
+        Kind::Utf16Le => [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect(),
+        Kind::Utf16Be => [0xFE, 0xFF].into_iter().chain(text.encode_utf16().flat_map(u16::to_be_bytes)).collect(),
+    }
 }
 
 /// The line of `tex` that best matches line `md_line` of `md`, the
@@ -701,13 +835,59 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(feature = "md-only")]
+    fn md_only_build_opens_only_markdown() {
+        assert!(is_supported(Path::new("a.md")) && is_supported(Path::new("a.MARKDOWN")));
+        for other in ["a.tex", "a.txt", "a.py", "LICENSE"] {
+            assert!(!is_supported(Path::new(other)), "{other}");
+        }
+        assert_eq!(Format::of(Some(Path::new("a.md"))), Format::Markdown);
+    }
+
+    #[test]
+    #[cfg(not(feature = "md-only"))]
     fn formats_come_from_the_extension() {
         assert_eq!(Format::of(Some(Path::new("a.TEX"))), Format::Tex);
         assert_eq!(Format::of(Some(Path::new("a.md"))), Format::Markdown);
+        assert_eq!(Format::of(Some(Path::new("a.py"))), Format::Plain);
+        assert_eq!(Format::of(Some(Path::new("Makefile"))), Format::Plain);
         assert_eq!(Format::of(None), Format::Markdown);
-        assert!(is_supported(Path::new("x.tex")));
-        assert!(!is_supported(Path::new("x.html")));
-        assert!(!is_supported(Path::new("x.txt")));
+        for text in ["x.tex", "x.html", "x.txt", "x.py", "x.json", "LICENSE", "x.CSV"] {
+            assert!(is_supported(Path::new(text)), "{text}");
+        }
+        for binary in ["x.exe", "x.PNG", "x.pdf", "x.zip", "x.docx"] {
+            assert!(!is_supported(Path::new(binary)), "{binary}");
+        }
+        assert!(is_document(Path::new("a.md")) && is_document(Path::new("a.tex")));
+        assert!(!is_document(Path::new("a.html")));
+    }
+
+    #[test]
+    fn files_are_saved_back_the_way_they_were_read() {
+        let samples: [&[u8]; 7] = [
+            b"one\r\ntwo\r\n",
+            b"unix\nlines\n",
+            b"no newline",
+            "\u{feff}bom \u{e9}\r\n".as_bytes(),
+            b"",
+            &[0xFF, 0xFE, b'h', 0, b'i', 0, b'\r', 0, b'\n', 0],
+            &[0xFE, 0xFF, 0, b'h', 0, b'i', 0, b'\n'],
+        ];
+        for bytes in samples {
+            let (text, enc) = decode(bytes).unwrap();
+            assert!(!text.contains('\r'));
+            assert_eq!(encode(&text, enc), bytes, "{text:?} {enc:?}");
+        }
+        assert_eq!(decode(b"a\nb").unwrap().1, Encoding { kind: Kind::Utf8, crlf: false });
+        assert_eq!(decode(&[0xFF, 0xFE, b'x', 0]).unwrap(), ("x".to_owned(), Encoding { kind: Kind::Utf16Le, crlf: true }));
+    }
+
+    #[test]
+    fn binary_and_broken_files_are_refused() {
+        assert!(decode(b"MZ\x90\x00\x03").is_err()); // NUL byte
+        assert!(decode(&[0xC3, 0x28]).is_err()); // not UTF-8
+        assert!(decode(&[0xFF, 0xFE, 0x00, 0xD8]).is_err()); // lone UTF-16 surrogate
+        assert!(decode(&[0xFF, 0xFE, b'x']).is_ok()); // odd length doesn't panic
     }
 
     #[test]
