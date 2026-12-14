@@ -1,6 +1,6 @@
-# rustpad.md
+# rustpad
 
-my own notepad for windows, made in rust. it opens any text file (.md, .tex, .txt, .py, .json, .csv, whatever), it's dark (or light if you want) and the window is see-through so i can keep notes on top of a video or docs or whatever i'm working on.
+my own notepad for windows, made in rust. it opens any text file (.md, .tex, .txt, .py, .json, .csv, whatever), it's dark (or light if you want) and the window is see-through and it can stay always on top, so i can keep notes on top of a video or docs or whatever i'm working on.
 
 it's one small `.exe` (around 7 MB). no installer, nothing else to install.
 
@@ -22,30 +22,30 @@ easiest way: copy this into powershell (or windows terminal) and press enter. it
 **full version (all text files):**
 
 ```powershell
-$ProgressPreference='SilentlyContinue'; iwr https://github.com/24F1000635/rustpad.md/releases/latest/download/rustpad.exe -OutFile "$HOME\Downloads\rustpad.exe"; start "$HOME\Downloads\rustpad.exe"
+$ProgressPreference='SilentlyContinue'; iwr https://github.com/24F1000635/rustpad/releases/latest/download/rustpad.exe -OutFile "$HOME\Downloads\rustpad.exe"; start "$HOME\Downloads\rustpad.exe"
 ```
 
 **just .md:**
 
 ```powershell
-$ProgressPreference='SilentlyContinue'; iwr https://github.com/24F1000635/rustpad.md/releases/latest/download/rustpad-md.exe -OutFile "$HOME\Downloads\rustpad-md.exe"; start "$HOME\Downloads\rustpad-md.exe"
+$ProgressPreference='SilentlyContinue'; iwr https://github.com/24F1000635/rustpad/releases/latest/download/rustpad-md.exe -OutFile "$HOME\Downloads\rustpad-md.exe"; start "$HOME\Downloads\rustpad-md.exe"
 ```
 
 using cmd instead? these just download it:
 
 ```bat
-curl -L -o "%USERPROFILE%\Downloads\rustpad.exe" https://github.com/24F1000635/rustpad.md/releases/latest/download/rustpad.exe
+curl -L -o "%USERPROFILE%\Downloads\rustpad.exe" https://github.com/24F1000635/rustpad/releases/latest/download/rustpad.exe
 ```
 
 ```bat
-curl -L -o "%USERPROFILE%\Downloads\rustpad-md.exe" https://github.com/24F1000635/rustpad.md/releases/latest/download/rustpad-md.exe
+curl -L -o "%USERPROFILE%\Downloads\rustpad-md.exe" https://github.com/24F1000635/rustpad/releases/latest/download/rustpad-md.exe
 ```
 
 run the same command again any time to update to the newest version (close rustpad first).
 
 or do it by hand:
 
-1. go to [releases](https://github.com/24F1000635/rustpad.md/releases/latest) and download `rustpad.exe` or `rustpad-md.exe`
+1. go to [releases](https://github.com/24F1000635/rustpad/releases/latest) and download `rustpad.exe` or `rustpad-md.exe`
 2. double-click it
 
 windows might say "Windows protected your PC" because the exe isn't signed. click **More info → Run anyway**.
@@ -62,7 +62,7 @@ if you want a file type (like .md or .txt) to open in rustpad by default: right-
 - **folders like vs code** - open a folder (`Ctrl+Shift+O` or just drop it on the window) and your notes show up in a sidebar. **+ File** / **+ Folder** to make new ones, right-click for rename or show in file explorer. `Ctrl+Shift+E` hides the sidebar
 - **highlighting** while you type - headings, bold, italic, code, links, quotes, lists, checkboxes
 - **transparent window** - change it in View → Background opacity
-- **always on top** - `Ctrl+T`
+- **always on top** - `Ctrl+T` (or View → Always on top) keeps rustpad above every other window, so with the see-through background you can type notes right over a video or a pdf. press it again to turn it off. the status bar says "On top" while it's on, and it stays on next time you open rustpad
 - **focus mode** - `F11` hides everything except the text, `Esc` to get out
 - **find and replace** - `Ctrl+F` / `Ctrl+H`
 - **bold / italic / link** the selected text - `Ctrl+B` / `Ctrl+I` / `Ctrl+K`
